@@ -1,0 +1,13 @@
+{
+	"name": "@tandem/semvariant",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"format": "oxfmt '*.ts' '*.json' README.md rules",
+		"lint": "oxlint *.ts --deny-warnings",
+		"type-check": "tsc -p tsconfig.json"
+	},
+	"dependencies": {
+		"errore": "^0.14.1"
+	}
+}

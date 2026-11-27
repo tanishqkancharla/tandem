@@ -1,0 +1,11 @@
+{
+	"extends": "../../tsconfig.json",
+	"compilerOptions": {
+		"allowImportingTsExtensions": true,
+		"noUncheckedIndexedAccess": true,
+		"noEmit": true,
+		"types": ["node"],
+		"lib": ["ES2023", "ESNext.Disposable"]
+	},
+	"include": ["*.ts"]
+}

@@ -12,12 +12,14 @@
 	},
 	"scripts": {
 		"build": "turbo run build",
-		"check-affected": "turbo run lint format test type-check --affected",
+		"check-affected": "pnpm semvariant:check && turbo run lint format test type-check --affected",
 		"clean": "turbo run clean",
 		"dev": "turbo run dev",
 		"dst:run": "pnpm --filter tandem-dst run dst",
 		"format": "turbo run format",
 		"lint": "turbo run lint",
+		"semvariant": "node tools/semvariant/cli.ts",
+		"semvariant:check": "pnpm semvariant check && pnpm --filter @tandem/semvariant type-check && pnpm --filter @tandem/semvariant lint && pnpm --filter @tandem/semvariant format --check",
 		"test": "turbo run test",
 		"test:publish-smoke": "node scripts/publish-smoke.mjs",
 		"type-check": "turbo run type-check"
