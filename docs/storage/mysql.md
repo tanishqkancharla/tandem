@@ -2,7 +2,7 @@
 
 `TandemServerMysqlStorage` syncs collections with existing MySQL tables through a `mysql2` pool. It uses the [shared SQL mapping](../sql.md#shared-sql-mapping) and atomic write batches.
 
-The adapter is experimental: records persist, but mutation acknowledgements do not survive a server restart. Read the [SQL limitations](../sql.md#sql-limitations) before choosing it.
+The adapter is experimental. Read the [SQL limitations](../sql.md#sql-limitations) before choosing it, and install [Tandem's tables](../sql.md#tandems-tables).
 
 ## Connect a pool
 

@@ -13,11 +13,12 @@ import { Miniflare } from "miniflare"
 import mysql from "mysql2"
 import pg from "pg"
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest"
-import { TandemServer, type TandemServerStorageApi } from "../src/index.js"
+import { TandemServer } from "../src/index.js"
 import {
 	TandemServerD1Storage,
 	TandemServerMysqlStorage,
 	TandemServerPostgresStorage,
+	TandemServerSqlStorage,
 	type TandemSqlRow,
 } from "../src/sql.js"
 
@@ -31,7 +32,7 @@ const schema = defineSchema({
 })
 type Schema = SchemaFromCollections<typeof schema.collections>
 type Database = {
-	storage: () => TandemServerStorageApi<Schema>
+	storage: () => TandemServerSqlStorage<Schema>
 	query: (sql: string) => Promise<TandemSqlRow[]>
 	close: () => Promise<void>
 }
@@ -86,14 +87,14 @@ for (const dialect of ["d1", "postgres", "mysql"] as const) {
 		})
 		beforeEach(async () => {
 			await db.query("drop table if exists tasks")
+			await db.query("drop table if exists tandem_clients")
+			await db.query("drop table if exists tandem_migrations")
 			await db.query(
 				`create table tasks (id varchar(255) primary key, text varchar(255) not null, done ${dialect === "postgres" ? "boolean" : "integer"} not null, score double precision not null, audit_note varchar(255) default 'App owned', check (text <> 'forbidden'))`,
 			)
-			server = new TandemServer({
-				schema,
-				relations: {},
-				storage: db.storage(),
-			})
+			const storage = db.storage()
+			await storage.migrate()
+			server = new TandemServer({ schema, relations: {}, storage })
 		})
 
 		test("syncs existing rows with inferred names and types, preserving app columns", async () => {

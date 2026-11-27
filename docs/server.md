@@ -203,13 +203,13 @@ interface TandemServerStorageApi<Schema> {
 
 The [JSON file adapter](storage/json-file.md) reads stored tuples and writes the whole file on each commit. It suits development and examples.
 
-Choose [PostgreSQL](storage/postgresql.md), [MySQL](storage/mysql.md), or [D1](storage/d1.md) for existing application tables, or use [custom storage adapters](storage/custom.md). The SQL adapters keep acknowledgements in memory until durable metadata support is added. See [Choosing storage](sql.md) for their shared mapping and limitations.
+Choose [PostgreSQL](storage/postgresql.md), [MySQL](storage/mysql.md), or [D1](storage/d1.md) for existing application tables, or use [custom storage adapters](storage/custom.md). See [Choosing storage](sql.md) for their shared mapping and limitations.
 
 Tandem does not create or migrate application tables. See [Schema changes and client compatibility](migrations.md) for server schema changes, persisted client caches, and older offline clients.
 
 ## Limitations
 
-- Records and acknowledged mutation IDs persist when the storage adapter persists them. The JSON-file adapter stores both; the experimental SQL adapter persists only application records. Revisions, cookies, and client scan windows live in the server process and reset on restart.
+- Records and acknowledged mutation IDs persist when the storage adapter persists them. The JSON-file and SQL adapters store both. Revisions, cookies, and client scan windows live in the server process and reset on restart.
 - Pokes come from the `TandemServer` instance that committed the write, or from storage `subscribe` notifications. Writes made by other processes or directly to the database do not poke clients unless storage reports them. Event streams connected to another process miss those pokes and rely on the client's fallback pull. Storage notifications are bare pokes, without records. The server ignores notifications that arrive while it commits its own write, so an external write reported in that window pokes no one; clients see it on their next pull.
 - Appends assume the server knows which records left a view. The server compares an appended record's stored value with the one the viewer has, so another process's write to that record makes the append a bare poke even without a notification. When storage reports another process's write through `subscribe`, the server treats every collection as changed until each client pulls. A write that storage does not report can still move other records into a limited page, and the server cannot see that the appended record left the page; its text keeps streaming until the client's next pull.
 - Revisions are per instance. If a client's pokes and pulls reach different instances, live records shown from one instance's pokes are dropped by the next pull from another.

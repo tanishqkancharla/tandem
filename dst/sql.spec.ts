@@ -1,5 +1,7 @@
 import { PGlite } from "@electric-sql/pglite"
+import type { TandemServerStorageApi } from "@tanishqkancharla/tandem-server"
 import {
+	tandemMigrations,
 	TandemServerSqlStorage,
 	type TandemServerSqlStorageArgs,
 	type TandemSqlRow,
@@ -44,8 +46,42 @@ const tables = {
 	},
 } satisfies NonNullable<TandemServerSqlStorageArgs<DstSchema>["tables"]>
 
+/**
+ * Opens fresh SQL storage over the same database after every few commits, as
+ * a server restart would. Commit counts keep the restarts in the same places
+ * when a trace replays.
+ */
+class RestartingSqlStorage implements TandemServerStorageApi<DstSchema> {
+	restarts = 0
+	private commits = 0
+	private current: TandemServerSqlStorage<DstSchema>
+	private readonly open: () => TandemServerSqlStorage<DstSchema>
+
+	constructor(open: () => TandemServerSqlStorage<DstSchema>) {
+		this.open = open
+		this.current = open()
+	}
+
+	scan(...args: Parameters<TandemServerStorageApi<DstSchema>["scan"]>) {
+		return this.current.scan(...args)
+	}
+
+	async commit(
+		...args: Parameters<TandemServerStorageApi<DstSchema>["commit"]>
+	) {
+		await this.current.commit(...args)
+		if (++this.commits % 5 !== 0) return
+		this.current = this.open()
+		this.restarts++
+	}
+
+	close() {
+		return this.current.close()
+	}
+}
+
 test.each([3, 7, 19, 42, 81])(
-	"SQL storage survives network faults and client crashes, seed %i",
+	"SQL storage survives network faults, client crashes, and server restarts, seed %i",
 	async (seed) => {
 		const db = new PGlite()
 		await db.exec(`
@@ -54,39 +90,54 @@ test.each([3, 7, 19, 42, 81])(
 		create table comments (id text primary key, "taskId" text, body text);
 		create table memberships (project_id text, member_id text, role text, primary key (project_id, member_id));
 	`)
+		for (const { statements } of tandemMigrations("postgres"))
+			for (const { sql, parameters } of statements)
+				await db.query(sql, [...parameters])
 		const storage = () =>
-			new TandemServerSqlStorage<DstSchema>({
-				dialect: "postgres",
-				schema: dstSchemaDefinition,
-				tables,
-				query: async ({ sql, parameters }) =>
-					(await db.query<TandemSqlRow>(sql, [...parameters])).rows,
-				commit: async (statements) => {
-					await db.transaction(async (tx) => {
-						for (const { sql, parameters } of statements)
-							await tx.query(sql, [...parameters])
-					})
-				},
-			})
+			new RestartingSqlStorage(
+				() =>
+					new TandemServerSqlStorage<DstSchema>({
+						dialect: "postgres",
+						schema: dstSchemaDefinition,
+						tables,
+						query: async ({ sql, parameters }) =>
+							(await db.query<TandemSqlRow>(sql, [...parameters])).rows,
+						commit: async (statements) => {
+							await db.transaction(async (tx) => {
+								for (const { sql, parameters } of statements)
+									await tx.query(sql, [...parameters])
+							})
+						},
+					}),
+			)
 		const sink = memorySink()
+		const restarting = storage()
+
 		const result = await new DstSimulation({
 			seed,
 			steps: 1000,
 			faultRate: 0.15,
 			crashRate: 0.02,
 			namedAppendRate: 0.15,
-		}).execute(sink, storage())
+		}).execute(sink, restarting)
+
 		expect(result.violation).toBeUndefined()
+		expect(restarting.restarts).toBeGreaterThan(0)
 		for (const [name, state] of Object.entries(result.states))
 			if (name !== "server") expect(state).toEqual(result.states.server)
 		expect(result.trace.some((event) => event.type === "crash")).toBe(true)
 		expect(result.trace.some((event) => event.type === "drop")).toBe(true)
 		expect(result.trace.some((event) => event.type === "mutate")).toBe(true)
-		await db.exec("truncate projects, tasks, comments, memberships")
+
+		// Replaying the trace over a fresh database reaches the same result.
+		await db.exec(
+			"truncate projects, tasks, comments, memberships, tandem_clients",
+		)
 		const replayed = await replay(
 			parseArtifact(formatArtifact(sink.lines)),
 			storage(),
 		)
+
 		expect(replayed.divergence).toBeUndefined()
 		expect(replayed.violation).toBeUndefined()
 		await db.close()

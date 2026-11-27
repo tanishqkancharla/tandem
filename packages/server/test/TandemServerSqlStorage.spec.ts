@@ -12,6 +12,7 @@ import { Miniflare } from "miniflare"
 import mysql from "mysql2/promise"
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest"
 import { TandemServer } from "../src/index.js"
+import { tandemMigrations } from "../src/sql.js"
 import {
 	TandemServerSqlStorage,
 	type TandemServerSqlStorageArgs,
@@ -137,11 +138,14 @@ for (const dialect of ["sqlite", "postgres", "mysql"] as const) {
 				for (const sql of [
 					"drop table if exists app_tasks",
 					"drop table if exists app_messages",
+					"drop table if exists tandem_clients",
+					"drop table if exists tandem_migrations",
 					"create table app_tasks (task_id varchar(255) primary key, task_text varchar(255) not null, is_done integer not null, audit_note varchar(255) default 'keep me', check (task_text <> 'forbidden'))",
 					"create table app_messages (conversation_id varchar(255), sequence integer, body text not null, primary key (conversation_id, sequence))",
 				])
 					await db.commit([{ sql, parameters: [] }])
 				storage = new TandemServerSqlStorage({ dialect, tables, ...db })
+				await storage.migrate()
 				server = new TandemServer({ schema, relations: {}, storage })
 			})
 
@@ -291,6 +295,137 @@ for (const dialect of ["sqlite", "postgres", "mysql"] as const) {
 					{ id: "saved", text: "Durable record", done: false },
 				])
 				await reopened.close()
+			})
+
+			test("remembers acknowledged mutations across a server restart", async () => {
+				const clientId = tag<ClientId>("restarted")
+				const setText = (id: number, text: string) => ({
+					clientId,
+					mutations: [
+						{
+							id: tag<MutationId>(id),
+							ops: [
+								{
+									type: "set" as const,
+									collection: "tasks" as const,
+									value: { id: "a", text, done: false },
+								},
+							],
+						},
+					],
+				})
+				expect(await server.push(setText(1, "First"))).toEqual({ ok: true })
+				const edit = server.transact()
+				await edit.update("tasks", "a", { text: "Later edit" })
+				await server.commit(edit)
+				await server.close()
+				const restarted = new TandemServer({
+					schema,
+					relations: {},
+					storage: new TandemServerSqlStorage({ dialect, tables, ...db }),
+				})
+
+				// The response to mutation 1 was lost, so the client retries it.
+				const retried = await restarted.push(setText(1, "First"))
+
+				expect(retried).toEqual({ ok: true })
+				expect(await restarted.query({ collection: "tasks" })).toEqual([
+					{ id: "a", text: "Later edit", done: false },
+				])
+
+				// Skipping mutation 2 is a gap the restarted server still sees.
+				const skipped = await restarted.push(setText(3, "Third"))
+
+				expect(skipped).toEqual({
+					error: "mutation-gap",
+					expectedMutationId: 2,
+					receivedMutationId: 3,
+				})
+
+				// Mutation 2 then applies in order.
+				const next = await restarted.push(setText(2, "Second"))
+
+				expect(next).toEqual({ ok: true })
+				await restarted.close()
+			})
+
+			test("records Tandem migrations once, whether copied or run by migrate()", async () => {
+				for (const table of ["tandem_clients", "tandem_migrations"])
+					await db.commit([{ sql: `drop table ${table}`, parameters: [] }])
+				const migrations = tandemMigrations(dialect)
+
+				for (const { statements } of migrations) await db.commit(statements)
+				await storage.migrate()
+				await storage.migrate()
+
+				// Copied migrations must work as plain SQL files.
+				expect(
+					migrations
+						.flatMap(({ statements }) => statements)
+						.filter(({ parameters }) => parameters.length),
+				).toEqual([])
+				expect(
+					await db.query({
+						sql: "select name from tandem_migrations",
+						parameters: [],
+					}),
+				).toEqual(migrations.map(({ name }) => ({ name })))
+				expect(
+					await server.push({
+						clientId: tag<ClientId>("copied"),
+						mutations: [
+							{
+								id: tag<MutationId>(1),
+								ops: [
+									{
+										type: "set",
+										collection: "tasks",
+										value: { id: "a", text: "Saved", done: false },
+									},
+								],
+							},
+						],
+					}),
+				).toEqual({ ok: true })
+			})
+
+			test("names the missing migration when Tandem's tables are absent", async () => {
+				await db.commit([
+					{ sql: "drop table tandem_clients", parameters: [] },
+					{ sql: "delete from tandem_migrations", parameters: [] },
+				])
+
+				const committed = storage.commit({
+					set: [
+						{
+							key: ["record", "tasks", "a"],
+							value: { id: "a", text: "Lost", done: false },
+						},
+						{
+							key: ["client", tag<ClientId>("unmigrated")],
+							value: { lastMutationId: tag<MutationId>(1) },
+						},
+					],
+				})
+
+				await expect(committed).rejects.toThrow(
+					"SQL storage is missing Tandem migrations 0001_clients; run storage.migrate() or apply tandemMigrations(dialect)",
+				)
+				expect(await server.query({ collection: "tasks" })).toEqual([])
+			})
+
+			test("reports a database outage as itself, not as a missing migration", async () => {
+				const outage = () => Promise.reject(new Error("ECONNREFUSED"))
+				const unreachable = new TandemServerSqlStorage({
+					dialect,
+					tables,
+					query: outage,
+					commit: outage,
+				})
+
+				const scanned = unreachable.scan()
+
+				await expect(scanned).rejects.toThrow("SQL storage could not read rows")
 			})
 		},
 	)

@@ -65,8 +65,6 @@ Pass `eventsUrl` to `connectTandemEventSource`. `EventSource` hides HTTP respons
 
 The [SQL adapters](sql.md#sql-limitations) read current rows on each pull; there is no separate in-memory copy to migrate. Deploy new code for schema and mapping changes. Restarting clears remembered client views, which the next pull rebuilds. Direct SQL changes do not notify clients, so reconnect them after migration.
 
-SQL mutation acknowledgements currently live in memory, so restarts can replay writes or cause mutation gaps. Version checks do not fix that [storage limitation](sql.md#sql-limitations).
-
 ## Handle the client's old cache
 
 Updating application code does not convert IndexedDB records or pending writes. For an incompatible cache, start the new release with a new database name:

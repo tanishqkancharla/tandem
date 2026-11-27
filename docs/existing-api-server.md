@@ -26,7 +26,7 @@ export const tandem = new TandemServer({
 })
 ```
 
-`storage` can use the database pool your app already owns. The SQL adapters are experimental and keep mutation acknowledgements in memory; see [SQL limitations](sql.md#sql-limitations).
+`storage` can use the database pool your app already owns. The SQL adapters are experimental and need [Tandem's tables](sql.md#tandems-tables); see [SQL limitations](sql.md#sql-limitations).
 
 ## Mount the sync routes
 

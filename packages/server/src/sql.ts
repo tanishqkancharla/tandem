@@ -14,3 +14,7 @@ export {
 	type TandemSqlStatement,
 	type TandemSqlTable,
 } from "./storage/TandemServerSqlStorage.js"
+export {
+	tandemMigrations,
+	type TandemSqlMigration,
+} from "./storage/tandemMigrations.js"

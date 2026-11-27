@@ -49,7 +49,7 @@ Here `dialect` selects `sqlite`, `postgres`, or `mysql` syntax. `query` returns 
 
 Internally, Tandem addresses records with tuple keys such as `["record", "tasks", "task-1"]`. The adapter translates those keys to the table and primary-key columns. It does not store key arrays or copy records into another table.
 
-The built-in SQL adapter's [limitations](../sql.md#sql-limitations) apply to custom SQL mappings too, including in-memory mutation acknowledgements.
+The built-in SQL adapter's [limitations](../sql.md#sql-limitations) apply to custom SQL mappings too. Custom mappings also need [Tandem's tables](../sql.md#tandems-tables).
 
 ## Other storage backends
 

@@ -40,7 +40,10 @@ async function startWorker() {
 		durableObjects: { SYNC: { className: "SyncObject", useSQLite: true } },
 	})
 	const db = await runtime.getD1Database("DB")
-	await db.prepare(await fs.readFile("schema.sql", "utf8")).run()
+	const statements = (await fs.readFile("schema.sql", "utf8"))
+		.split(";")
+		.filter((statement) => statement.trim())
+	await db.batch(statements.map((statement) => db.prepare(statement)))
 	return { runtime, db }
 }
 

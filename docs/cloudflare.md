@@ -4,7 +4,7 @@ Run one `TandemServer` inside one Durable Object, store application records in e
 
 The [runnable example](https://github.com/tanishqkancharla/tandem/tree/main/examples/cloudflare/apps/server) includes the Worker, browser remote, SQL schema, and Wrangler configuration. It uses no web framework, WebSockets, or R2 adapter. Copy its handlers into an existing Worker or a fetch-style framework such as Hono.
 
-The SQL adapter is experimental: mutation acknowledgements remain in memory. D1 preserves records after an object restart, but pending writes can replay or encounter mutation gaps. This guide demonstrates hosting and SSE recovery; durable mutation recovery is separate work. See [D1 storage](storage/d1.md) before using it for production writes.
+The SQL adapter is experimental. See [D1 storage](storage/d1.md) before using it for production writes.
 
 ## 1. Configure bindings
 
@@ -64,15 +64,15 @@ import { schema } from "./schema"
 const storage = new TandemServerD1Storage({ schema, database: env.DB })
 ```
 
-The adapter derives column mappings, converts booleans, binds read parameters, and commits each write batch atomically through D1's `batch()`. It creates no tables or columns and does not persist tuple keys. For custom names, compound IDs, or custom value types, see the lower-level [SQL mapping API](storage/custom.md#custom-sql-mappings).
+The adapter derives column mappings, converts booleans, binds read parameters, and commits each write batch atomically through D1's `batch()`. It creates no tables or columns and does not persist tuple keys. It does need [Tandem's tables](sql.md#tandems-tables), which the example's `schema.sql` creates from `tandemMigrations("sqlite")`. For custom names, compound IDs, or custom value types, see the lower-level [SQL mapping API](storage/custom.md#custom-sql-mappings).
 
-For the standalone example, create its table locally:
+For the standalone example, create its tables locally:
 
 ```sh
 pnpm exec wrangler d1 execute tandem-example --local --file schema.sql
 ```
 
-Existing applications should use their own schema setup and migrations.
+Existing applications should use their own schema setup and migrations, and add Tandem's tables to them.
 
 ## 3. Host the server and SSE route
 
@@ -146,16 +146,16 @@ pnpm dev
 
 Run its transport test with `pnpm test`. The test bundles the actual Worker and uses local D1, a Durable Object, two clients, and real SSE connections. It checks an existing SQL row, a write visible to another client, catch-up after reconnecting, and writer acknowledgement while the SSE route returns 503.
 
-For a new example database, apply the schema remotely before deploying. Skip the schema command when using existing application tables:
+For a new example database, apply the schema remotely before deploying. When using existing application tables, add only Tandem's tables instead:
 
 ```sh
 pnpm exec wrangler d1 execute tandem-example --remote --file schema.sql
 pnpm run deploy
 ```
 
-SSE streams keep the object active rather than using WebSocket hibernation. Deployments and runtime restarts can close connections; browsers reconnect and pull their views again. Keep restart-safe mutation handling separate from that connection recovery.
+SSE streams keep the object active rather than using WebSocket hibernation. Deployments and runtime restarts can close connections; browsers reconnect and pull their views again.
 
-This setup deliberately uses one database and one object. SQL query pushdown, durable sync metadata, and tenant partitioning are later changes.
+This setup deliberately uses one database and one object. SQL query pushdown and tenant partitioning are later changes.
 
 ## References
 
