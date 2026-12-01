@@ -1,21 +1,14 @@
 import * as errore from "errore"
 import type { Database } from "../Database.js"
 import type { EncodedQuery, ScanWindow } from "../query/Query.js"
+import type { AnySchema, CollectionName } from "../schema/Schema.js"
 import type {
-	AnySchema,
-	CollectionName,
-	RuntimeSchemaDefinition,
-} from "../schema/Schema.js"
-import type {
-	AppendableField,
 	Mutation,
 	MutationId,
 	Transaction,
 } from "../transaction/Transaction.js"
 import { MutationRejectedError, type MutatorCall } from "../mutator/Mutator.js"
-import { codec as createCodec, type Codec } from "../utils/Codec.js"
 import type { LoggerApi } from "../utils/Logger.js"
-import { isObject } from "../utils/objectUtils.js"
 import { randomId, type RngApi } from "../utils/randomId.js"
 import { TaskQueue } from "../utils/TaskQueue.js"
 import { Timer, type TimerApi } from "../utils/Timer.js"
@@ -57,71 +50,24 @@ export type PullResponse<Schema extends AnySchema> = {
 	patch: Patch<Schema>
 	/** The last processed mutation, or 0 before any were applied. */
 	lastMutationId: MutationId
-	/** The latest commit the pull's read reflects. Omit if pokes never carry records. */
-	revision?: Revision
 }
-
-/**
- * Orders one server instance's commits. Revisions from different instances are
- * not comparable, like cookies.
- */
-export type Revision = {
-	/** Identifies the server instance that numbered the commit. */
-	server: string
-	commit: number
-}
-
-/** Records a commit changed inside the client's view, sent with a poke. */
-export type PokePayload<Schema extends AnySchema = AnySchema> = {
-	revision: Revision
-	/** Full records after the commit. */
-	set?: PatchSetOp<Schema>[]
-	/** Records the client knew that the commit deleted or moved out of its view. */
-	remove?: PatchRemoveOp<Schema>[]
-	/** Text appended to records the client already has. */
-	append?: PokeAppendOp<Schema>[]
-}
-
-/**
- * Text a commit appended to one string field of a record the client has. The
- * client applies it only to the exact value it extends, and otherwise waits
- * for the pull the poke starts.
- */
-export type PokeAppendOp<Schema extends AnySchema = AnySchema> = {
-	[Collection in CollectionName<Schema>]: {
-		collection: Collection
-		id: Schema[Collection]["id"]
-		field: AppendableField<Schema[Collection]>
-		/** The field's length before the append. */
-		offset: number
-		text: string
-		/**
-		 * The commit that last wrote the record before this append, or an
-		 * earlier one. The record held the value the append extends from then on.
-		 */
-		after: Revision
-	}
-}[CollectionName<Schema>]
 
 class RemoteResponseError extends errore.createTaggedError({
 	name: "RemoteResponseError",
 	message: "Remote $operation failed",
 }) {}
 
-export type ClientApi<Schema extends AnySchema = AnySchema> = {
+export type ClientApi = {
 	clientId: ClientId
 	/**
-	 * Asks the client to pull. A payload is shown immediately, and its pull
-	 * waits until payloads stop arriving, up to a maximum delay. Settles when a
-	 * pull that confirms the poke has finished. Never rejects.
+	 * Asks the client to pull. Settles when a pull that started after the poke
+	 * has finished. Never rejects.
 	 */
-	poke: (payload?: PokePayload<Schema>) => Promise<void>
+	poke: () => Promise<void>
 }
 
 export type RemoteApi<Schema extends AnySchema> = {
-	connect(
-		api: ClientApi<Schema>,
-	): Promise<AsyncUnsubscribe | RemoteRequestError>
+	connect(api: ClientApi): Promise<AsyncUnsubscribe | RemoteRequestError>
 	push(args: {
 		mutations: Mutation<Schema>[]
 		clientId: ClientId
@@ -169,162 +115,13 @@ export namespace PatchApi {
 	}
 }
 
-class PokeCodecInputError extends errore.createTaggedError({
-	name: "PokeCodecInputError",
-	message: "Invalid poke payload: $detail",
-}) {}
-
-function isRevision(value: unknown): value is Revision {
-	return (
-		isObject(value) &&
-		typeof value.server === "string" &&
-		Number.isSafeInteger(value.commit)
-	)
-}
-
-export namespace PokeApi {
-	/**
-	 * Serialize poke payloads at transport boundaries, as `MutationApi.codec`
-	 * does for pushes. Applies each collection's codec to records and identities.
-	 */
-	export function codec<Schema extends AnySchema>(
-		schema: RuntimeSchemaDefinition<Schema>,
-	): Codec<PokePayload<Schema>, unknown> {
-		function transformOps(
-			ops: unknown,
-			field: "value" | "id",
-			direction: "encode" | "decode",
-		) {
-			if (ops === undefined) return undefined
-			if (!Array.isArray(ops))
-				return new PokeCodecInputError({ detail: "expected an array" })
-			const transformed: Record<string, unknown>[] = []
-			for (const op of ops) {
-				if (
-					!isObject(op) ||
-					typeof op.collection !== "string" ||
-					!Object.hasOwn(schema.collections, op.collection)
-				) {
-					return new PokeCodecInputError({ detail: "unknown collection" })
-				}
-				const valueCodec = schema.collections[op.collection].codec
-				// Field codecs are consumer code and can throw on invalid wire values.
-				const value = errore.try({
-					try: () => {
-						if (!valueCodec) return op[field]
-						if (field === "value") return valueCodec[direction](op.value)
-						const identity = valueCodec[direction]({ id: op.id }) as {
-							id: unknown
-						}
-						return identity.id
-					},
-					catch: (cause) =>
-						new PokeCodecInputError({
-							detail: "collection codec rejected input",
-							cause,
-						}),
-				})
-				if (value instanceof Error) return value
-				transformed.push({ ...op, [field]: value })
-			}
-			return transformed
-		}
-
-		// The field's codec sees the appended text alone, as a partial record,
-		// the way update payloads are encoded.
-		function transformAppends(ops: unknown, direction: "encode" | "decode") {
-			const identified = transformOps(ops, "id", direction)
-			if (identified === undefined || identified instanceof Error)
-				return identified
-			const transformed: Record<string, unknown>[] = []
-			for (const op of identified) {
-				if (
-					typeof op.field !== "string" ||
-					op.field === "id" ||
-					!Number.isSafeInteger(op.offset) ||
-					(op.offset as number) < 0 ||
-					typeof op.text !== "string" ||
-					!isRevision(op.after)
-				) {
-					return new PokeCodecInputError({ detail: "invalid append" })
-				}
-				const { field, text } = op
-				const valueCodec = schema.collections[op.collection as string].codec
-				const output = errore.try({
-					try: () =>
-						valueCodec
-							? valueCodec[direction]({ [field]: text })
-							: { [field]: text },
-					catch: (cause) =>
-						new PokeCodecInputError({
-							detail: "collection codec rejected input",
-							cause,
-						}),
-				})
-				if (output instanceof Error) return output
-				if (!isObject(output) || typeof output[field] !== "string")
-					return new PokeCodecInputError({
-						detail: "appended text must stay a string",
-					})
-				transformed.push({ ...op, text: output[field] })
-			}
-			return transformed
-		}
-
-		function transform(input: unknown, direction: "encode" | "decode") {
-			if (!isObject(input) || !isRevision(input.revision)) {
-				return new PokeCodecInputError({ detail: "expected a revision" })
-			}
-			const set = transformOps(input.set, "value", direction)
-			if (set instanceof Error) return set
-			const remove = transformOps(input.remove, "id", direction)
-			if (remove instanceof Error) return remove
-			const append = transformAppends(input.append, direction)
-			if (append instanceof Error) return append
-			return {
-				revision: input.revision,
-				...(set ? { set } : {}),
-				...(remove ? { remove } : {}),
-				...(append ? { append } : {}),
-			}
-		}
-
-		return createCodec(
-			"PokePayload",
-			(input) => {
-				const output = transform(input, "encode")
-				if (output instanceof Error) throw output
-				return output
-			},
-			(input) => {
-				const output = transform(input, "decode")
-				if (output instanceof Error) throw output
-				return output as PokePayload<Schema>
-			},
-		)
-	}
-}
-
 export type SyncEngineArgs<Schema extends AnySchema> = {
 	remote: SyncEngine<Schema>["remote"]
 	db: SyncEngine<Schema>["db"]
 	autoConnect?: boolean
 	logger: SyncEngine<Schema>["logger"]
 	syncInterval: number | TimerApi
-	livePullDelay: number | TimerApi
-	livePullMaxDelay: number | TimerApi
 	rng?: RngApi
-}
-
-/** Live payloads whose confirming pull waits for the stream to go quiet. */
-type DeferredPull = {
-	confirmed: PromiseWithResolvers<void>
-	/** Whether a payload arrived since the last quiet check. */
-	busy: boolean
-}
-
-function toTimer(interval: number | TimerApi): TimerApi {
-	return typeof interval === "number" ? new Timer({ interval }) : interval
 }
 
 export class SyncEngine<Schema extends AnySchema> {
@@ -333,9 +130,6 @@ export class SyncEngine<Schema extends AnySchema> {
 	private readonly remote: RemoteApi<Schema>
 	private readonly logger: LoggerApi
 	private readonly rng: RngApi
-	private readonly livePullDelay: TimerApi
-	private readonly livePullMaxDelay: TimerApi
-	private deferredPull?: DeferredPull
 
 	private disconnectFromRemote?: AsyncUnsubscribe
 	/**
@@ -360,14 +154,15 @@ export class SyncEngine<Schema extends AnySchema> {
 		this.remote = args.remote
 		this.db = args.db
 		this.rng = args.rng ?? { randomId }
-		const timer = toTimer(args.syncInterval)
-		this.livePullDelay = toTimer(args.livePullDelay)
-		this.livePullMaxDelay = toTimer(args.livePullMaxDelay)
+		const timer =
+			typeof args.syncInterval === "number"
+				? new Timer({ interval: args.syncInterval })
+				: args.syncInterval
 
 		this.syncQueue = new TaskQueue(
 			{
 				pull: async () => {
-					const result = await this.pull()
+					const result = await this.pullFromRemote()
 					if (result instanceof Error) throw result
 				},
 				push: async () => {
@@ -408,26 +203,12 @@ export class SyncEngine<Schema extends AnySchema> {
 			if (clientId !== this.clientId) continue
 			const unsubscribe = await this.remote.connect({
 				clientId,
-				poke: (payload) => {
+				poke: () => {
 					if (clientId !== this.clientId) return Promise.resolve()
 					this.logger.info({ message: "received poke from remote" })
-					// Like pulls, live records only apply while connected.
-					const live = payload && this.disconnectFromRemote
-					if (live) this.db.applyPoke(payload)
-					const pulled = live
-						? this.deferPull()
-						: this.queuePull().catch((error) => {
-								this.logger.error({
-									message: "error pulling from remote",
-									error,
-								})
-							})
-					if (!live) return pulled
-					// The pull can fail before saving, so wait for the live checkpoint
-					// too. The storage subscriber already logs a failed save.
-					return Promise.all([pulled, this.db.persistClientStorage()]).then(
-						() => undefined,
-					)
+					return this.queuePull().catch((error) => {
+						this.logger.error({ message: "error pulling from remote", error })
+					})
 				},
 			})
 			if (typeof unsubscribe !== "function") {
@@ -499,49 +280,6 @@ export class SyncEngine<Schema extends AnySchema> {
 		return this.syncQueue.enqueue("pull").then(() => {
 			this.logger.info({ message: "pull finished" })
 		})
-	}
-
-	/**
-	 * Pulls once live payloads stop arriving for `livePullDelay`, or once
-	 * `livePullMaxDelay` has passed since the first of them. Any pull that
-	 * starts sooner confirms them instead.
-	 */
-	private deferPull(): Promise<void> {
-		if (this.deferredPull) {
-			this.deferredPull.busy = true
-			return this.deferredPull.confirmed.promise
-		}
-		const deferred: DeferredPull = {
-			confirmed: Promise.withResolvers(),
-			busy: false,
-		}
-		this.deferredPull = deferred
-		const pull = () => {
-			if (this.deferredPull !== deferred) return
-			// pull() settles the deferral whatever the outcome.
-			this.queuePull().catch((error) => {
-				this.logger.error({ message: "error pulling from remote", error })
-			})
-		}
-		const waitForQuiet = () => {
-			void this.livePullDelay.waitForNextTick().then(() => {
-				if (!deferred.busy) return pull()
-				deferred.busy = false
-				waitForQuiet()
-			})
-		}
-		waitForQuiet()
-		void this.livePullMaxDelay.waitForNextTick().then(pull)
-		return deferred.confirmed.promise
-	}
-
-	private async pull() {
-		// The request reads every commit whose payload already arrived.
-		const deferred = this.deferredPull
-		this.deferredPull = undefined
-		using settle = new errore.DisposableStack()
-		settle.defer(() => deferred?.confirmed.resolve())
-		return await this.pullFromRemote()
 	}
 
 	private async pullFromRemote() {

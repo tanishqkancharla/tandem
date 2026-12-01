@@ -750,20 +750,6 @@ export function executeScanWindowSync<
 export type ScanWindowDependencies<Schema extends AnySchema> = {
 	/** Every collection a query reads, at any include depth. */
 	collections: Set<CollectionName<Schema>>
-	/**
-	 * Per collection, the fields that decide which records a query selects or
-	 * how it orders them: filters, ordering, and relation joins.
-	 */
-	membershipFields: Map<CollectionName<Schema>, Set<string>>
-	/**
-	 * Per collection, the collections whose other records can change which of
-	 * its records a query selects: its own under a limit or offset, and every
-	 * collection an include of it hangs from.
-	 */
-	membershipCollections: Map<
-		CollectionName<Schema>,
-		Set<CollectionName<Schema>>
-	>
 }
 
 export function scanWindowDependencies<Schema extends AnySchema>(
@@ -772,37 +758,5 @@ export function scanWindowDependencies<Schema extends AnySchema>(
 ): ScanWindowDependencies<Schema> | InvalidScanWindowError {
 	const queries = normalizeScanWindow(scanWindow, relations)
 	if (queries instanceof Error) return queries
-	const dependencies: ScanWindowDependencies<Schema> = {
-		collections: getQueryCollections(queries),
-		membershipFields: new Map(),
-		membershipCollections: new Map(),
-	}
-	const addField = (collection: CollectionName<Schema>, field: string) => {
-		const fields = dependencies.membershipFields.get(collection) ?? new Set()
-		fields.add(field)
-		dependencies.membershipFields.set(collection, fields)
-	}
-	const visit = (
-		query: QueryNode<Schema>,
-		ancestors: readonly CollectionName<Schema>[],
-	) => {
-		for (const [field] of query.where ?? []) addField(query.collection, field)
-		for (const [field] of query.order ?? []) addField(query.collection, field)
-		const collections =
-			dependencies.membershipCollections.get(query.collection) ?? new Set()
-		for (const ancestor of ancestors) collections.add(ancestor)
-		if (query.limit !== undefined || query.offset !== undefined)
-			collections.add(query.collection)
-		dependencies.membershipCollections.set(query.collection, collections)
-		for (const [relationName, nested] of Object.entries(query.with ?? {})) {
-			const relation = relations[query.collection]?.[relationName]
-			if (relation) {
-				addField(query.collection, relation.from)
-				addField(relation.targetCollection, relation.to)
-			}
-			visit(nested, [...ancestors, query.collection])
-		}
-	}
-	for (const query of queries) visit(query, [])
-	return dependencies
+	return { collections: getQueryCollections(queries) }
 }

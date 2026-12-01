@@ -8,7 +8,6 @@ import {
 } from "@tanishqkancharla/gatekeeper"
 import {
 	type ClientApi,
-	type PokePayload,
 	collection,
 	t,
 	defineMutators,
@@ -204,30 +203,20 @@ class DstServerStorage implements TandemServerStorageApi<DstSchema> {
 function remoteWithPokeEvents(
 	server: Pick<DstServer, "connect" | "push" | "pull">,
 	events: GatekeeperEvents,
-	stats: DstStats,
 	coverage: DstCoverage,
 ): RemoteApi<DstSchema> {
-	let poke: ClientApi<DstSchema>["poke"] = () => Promise.resolve()
-	const pokeEvent = events.on<PokePayload<DstSchema> | undefined>(
-		"poke",
-		(payload) => {
-			if (payload) coverage.payloadPokes++
-			else coverage.barePokes++
-			if (payload?.append) stats.appendPayloadsDelivered += 1
-			// Each generated append is " t<step>", so merged text has several.
-			if (payload?.append?.some(({ text }) => text.split(" t").length > 2))
-				stats.mergedAppendsDelivered += 1
-			return poke(payload)
-		},
-	)
+	let poke: ClientApi["poke"] = () => Promise.resolve()
+	const pokeEvent = events.on("poke", () => {
+		coverage.pokes++
+		return poke()
+	})
 	return {
 		connect: (client) => {
 			poke = client.poke
 			return server.connect({
 				...client,
-				poke: (payload) => {
-					// Payloads cross the network as JSON.
-					pokeEvent.emit(payload && roundTrip(payload))
+				poke: () => {
+					pokeEvent.emit()
 					return Promise.resolve()
 				},
 			})
@@ -291,40 +280,6 @@ class DstTimer implements TimerApi {
 }
 
 const timerGates = { gates: { enter: false, exit: true } }
-
-/**
- * Ends the server's live poke intervals only when the run chooses a
- * `serverTick`. Not a Gatekeeper service: the server waits on it outside any
- * call. While released, as before gates activate or after the run drains,
- * intervals end at once.
- */
-class DstServerTimer implements TimerApi {
-	private waiting: (() => void)[] = []
-	private holding = false
-
-	get pending(): number {
-		return this.waiting.length
-	}
-
-	waitForNextTick(): Promise<void> {
-		if (!this.holding) return Promise.resolve()
-		return new Promise((resolve) => this.waiting.push(resolve))
-	}
-
-	hold() {
-		this.holding = true
-	}
-
-	/** Ends every client's current interval. */
-	tick() {
-		for (const resolve of this.waiting.splice(0)) resolve()
-	}
-
-	release() {
-		this.holding = false
-		this.tick()
-	}
-}
 
 /**
  * A handoff that crosses the network: a request to the server, its reply, or a
@@ -515,7 +470,6 @@ export type DstTraceRecord =
 	| { type: "serverSet"; step: number; item: DstSchema["tasks"] }
 	| { type: "serverAppend"; step: number; id: string; text: string }
 	| { type: "serverRemove"; step: number; id: string }
-	| { type: "serverTick"; step: number }
 	| { type: "crash"; step: number; client: DstWriterName }
 	| { type: "restart"; step: number; client: DstClientName; clientId: string }
 	| { type: "openTab"; step: number; tab: DstTabName }
@@ -554,8 +508,6 @@ export type DstIntent =
 	| { type: "serverSet"; item: DstSchema["tasks"] }
 	| { type: "serverAppend"; id: string; text: string }
 	| { type: "serverRemove"; id: string }
-	/** Ends the server's live poke intervals, sending merged payloads. */
-	| { type: "serverTick" }
 	| { type: "mutate"; client: DstWriterName; ops: MutationOp<DstSchema>[] }
 	| DstSubscriptionIntent
 	| DstConnectivityIntent
@@ -573,10 +525,6 @@ export type DstIntent =
 export type DstStats = {
 	namedAppendCommits: number
 	effectRepeated?: string
-	/** Poke payloads with appended text that reached a client. */
-	appendPayloadsDelivered: number
-	/** Of those, appends that merged text from several commits. */
-	mergedAppendsDelivered: number
 }
 
 /** A call held at a boundary, with its stable trace name. */
@@ -645,12 +593,10 @@ export class DstWorld implements AsyncDisposable {
 	readonly coverage: DstCoverage
 	private readonly server: DstServer
 	private readonly harness: DstHarness
-	private readonly serverTimer: DstServerTimer
 	private readonly storage: DstServerStorage
 
 	private constructor({
 		server,
-		serverTimer,
 		harness,
 		clientNames,
 		storage,
@@ -659,7 +605,6 @@ export class DstWorld implements AsyncDisposable {
 		coverage,
 		stats,
 	}: {
-		serverTimer: DstServerTimer
 		server: DstServer
 		harness: DstHarness
 		clientNames: readonly DstClientName[]
@@ -669,7 +614,6 @@ export class DstWorld implements AsyncDisposable {
 		coverage: DstCoverage
 		stats: DstStats
 	}) {
-		this.serverTimer = serverTimer
 		this.server = server
 		this.harness = harness
 		this.clientNames = clientNames
@@ -699,12 +643,7 @@ export class DstWorld implements AsyncDisposable {
 			(_, index): DstClientName => `client${index + 1}`,
 		)
 		const storage = new DstServerStorage(serverStorage)
-		const serverTimer = new DstServerTimer()
-		const stats: DstStats = {
-			namedAppendCommits: 0,
-			appendPayloadsDelivered: 0,
-			mergedAppendsDelivered: 0,
-		}
+		const stats: DstStats = { namedAppendCommits: 0 }
 		const hooks = dstServerMutators(stats)
 		const server = new TandemServer<
 			DstSchema,
@@ -717,7 +656,6 @@ export class DstWorld implements AsyncDisposable {
 			mutators: dstMutators,
 			hooks: () => hooks,
 			rng: SimPrng.idSource(seed, "server"),
-			livePokeInterval: serverTimer,
 		})
 		const desired: DstWorld["desired"] = new Map()
 		const observations: DstWorld["observations"] = new Map()
@@ -744,7 +682,6 @@ export class DstWorld implements AsyncDisposable {
 		let world: DstWorld | undefined
 		const harness = buildHarness({
 			server,
-			stats,
 			coverage,
 			clientNames,
 			withTabs: tabs > 0,
@@ -768,7 +705,6 @@ export class DstWorld implements AsyncDisposable {
 		})
 		world = new DstWorld({
 			server,
-			serverTimer,
 			storage,
 			harness,
 			clientNames,
@@ -790,7 +726,6 @@ export class DstWorld implements AsyncDisposable {
 			await group.heal(() => Promise.resolve(), settle)
 		}
 		await harness.activateGates()
-		serverTimer.hold()
 		return world
 	}
 
@@ -897,9 +832,6 @@ export class DstWorld implements AsyncDisposable {
 			case "serverAppend":
 			case "serverRemove":
 				return this.writeOnServer(step, intent)
-			case "serverTick":
-				this.serverTimer.tick()
-				return { type: "serverTick", step }
 			case "subscribe":
 				this.coverage.subscriptionChanges++
 				this.unsubscribe(intent.client, intent.id)
@@ -985,11 +917,6 @@ export class DstWorld implements AsyncDisposable {
 				}
 			}
 		}
-	}
-
-	/** Server poke intervals waiting for a `serverTick`. */
-	get serverTicksPending(): number {
-		return this.serverTimer.pending
 	}
 
 	hasPending(call: string): boolean {
@@ -1218,16 +1145,12 @@ export class DstWorld implements AsyncDisposable {
 				(this.tabs?.writers.length ?? 0) === (this.tabs?.alive.length ?? 0) &&
 				this.offline.length === 0 &&
 				this.harness.pendingCalls().length === 0 &&
-				this.serverTicksPending === 0 &&
 				(this.tabs?.pending().length ?? 0) === 0,
 		}
 	}
 
 	/** Releases every gate and lets all work in flight finish. */
 	async drain(): Promise<void> {
-		// Merged payloads go out before the gates release, so their pokes run.
-		this.serverTimer.release()
-		await settle()
 		await this.harness.deactivateGatesAndSettle()
 		const results = await Promise.all(this.inFlight)
 		const error = results.find((result) => result instanceof Error)
@@ -1622,7 +1545,6 @@ function boundaryOf(call: DstPendingCall): DstBoundary {
 
 function buildHarness({
 	server,
-	stats,
 	coverage,
 	clientNames,
 	idSource,
@@ -1632,7 +1554,6 @@ function buildHarness({
 }: {
 	server: DstServer
 	clientNames: readonly DstClientName[]
-	stats: DstStats
 	coverage: DstCoverage
 	idSource: (label: DstClientName) => RngApi
 	onCreate: (name: DstClientName, client: DstClient) => void
@@ -1657,10 +1578,6 @@ function buildHarness({
 			autoConnect: false,
 			syncInterval: timer,
 			clientStorageWriteInterval: timer,
-			// Each tick of the client's timer is one quiet check, and the
-			// maximum delay is a single tick of its own.
-			livePullDelay: timer,
-			livePullMaxDelay: timer,
 		})
 		onCreate(label, client)
 		return client
@@ -1684,7 +1601,7 @@ function buildHarness({
 				Record<`${DstClientName}Storage`, TandemClientStorageApi<DstSchema>>
 			return createClient(
 				name,
-				remoteWithPokeEvents(services.server, events, stats, coverage),
+				remoteWithPokeEvents(services.server, events, coverage),
 				dependencies[`${name}Timer`],
 				dependencies[`${name}Storage`],
 			)
@@ -1712,11 +1629,11 @@ function tabsRemote(
 	tabs: () => DstTabGroup | undefined,
 ) {
 	return {
-		connect: async (tab: DstTabName, api: ClientApi<DstSchema>) => {
+		connect: async (tab: DstTabName, api: ClientApi) => {
 			const connected = await server.connect({
 				...api,
-				poke: (payload) => {
-					tabs()?.poke(tab, () => api.poke(payload && roundTrip(payload)))
+				poke: () => {
+					tabs()?.poke(tab, () => api.poke())
 					return Promise.resolve()
 				},
 			})

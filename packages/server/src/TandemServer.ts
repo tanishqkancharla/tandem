@@ -17,19 +17,15 @@ import type {
 	MutatorContext,
 	MutatorTransaction,
 	PatchRemoveOp,
-	PatchSetOp,
-	PokePayload,
 	RelationalQuery,
 	RelationalQueryResult,
 	RemoteApi,
 	RemoteInvalidRequestError,
 	RemoteMutationGapError,
-	Revision,
 	RngApi,
 	AnyRelations,
 	RuntimeSchemaDefinition,
 	SchemaToTupleSchema,
-	TimerApi,
 } from "@tanishqkancharla/tandem-core"
 import { tag, unreachable } from "@tanishqkancharla/tandem-core"
 import {
@@ -57,7 +53,6 @@ import type {
 	ReadOnlyAsyncTupleDatabaseClientApi,
 	WriteOps,
 } from "tuple-database"
-import { LivePayloadBuffer } from "./LivePayloadBuffer.js"
 import {
 	recordFingerprint,
 	type RecordFingerprint,
@@ -84,12 +79,6 @@ export type TandemServerArgs<
 		request: RequestContext | undefined,
 	) => ServerMutatorHooks<Schema, Relations, Mutators>
 	rng?: RngApi
-	/**
-	 * Milliseconds, or a host-provided timer, during which a client's live
-	 * payloads merge after one is sent. `0` sends every commit's payload.
-	 * @default 50
-	 */
-	livePokeInterval?: number | TimerApi
 }
 
 export type TandemServerSubscription<Result> = {
@@ -119,7 +108,7 @@ type ViewRecord<Schema extends AnySchema> = {
 
 type SyncClientState<Schema extends AnySchema> = {
 	// Reconnects and tabs sharing a client identity can overlap connections.
-	pokes: Set<ClientApi<Schema>["poke"]>
+	pokes: Set<ClientApi["poke"]>
 	cookie?: Cookie
 	/**
 	 * Records the latest pull put in the client's view, by record ID, with a
@@ -132,21 +121,6 @@ type SyncClientState<Schema extends AnySchema> = {
 	 * do not poke the client; undefined before a pull made while connected.
 	 */
 	dependencies?: ScanWindowDependencies<Schema>
-	/**
-	 * Collections changed by commits the client was poked for since its latest
-	 * pull. Until it pulls, records whose membership they decide may have left
-	 * its view, so appends to those records wait for that pull too.
-	 */
-	invalidated: Set<CollectionName<Schema>>
-	/**
-	 * Fingerprints of the values live appends gave the client since its latest
-	 * pull, by record ID, including appends still in the buffer.
-	 */
-	live: Map<string, RecordFingerprint | undefined>
-	/** Appends for the client's next live payload. */
-	buffer: LivePayloadBuffer<Schema>
-	/** Whether a payload went out this interval, so changes wait for its end. */
-	throttled: boolean
 }
 
 /** Request identity available to authorization and post-commit work. */
@@ -216,117 +190,16 @@ class MutatorRunError extends errore.createTaggedError({
 function rejectionMessage(error: unknown) {
 	return error instanceof Error ? error.message : String(error)
 }
-/** How many recently written records keep their exact last write. */
-const trackedWrites = 10_000
-
 type CommitOptions =
 	| { operation: "commit" }
 	| { operation: "push"; clientId: ClientId }
 
 /** What one commit changed, read in the run queue right after it. */
 type CommitChanges<Schema extends AnySchema> = {
-	revision: Revision
 	/** Collections of every record the commit wrote or removed. */
 	collections: Set<CollectionName<Schema>>
-	/**
-	 * Records the commit changed only by appending to string fields, by
-	 * record ID. Undefined when the commit made any other change.
-	 */
-	appends?: Map<string, CommitAppend<Schema>>
 	/** The client whose push made the commit. It pulls to acknowledge it. */
 	pusher?: ClientId
-}
-
-type DerivedAppend<Schema extends AnySchema> = {
-	collection: CollectionName<Schema>
-	id: Schema[CollectionName<Schema>]["id"]
-	fields: { field: string; offset: number; text: string }[]
-}
-
-type CommitAppend<Schema extends AnySchema> = DerivedAppend<Schema> & {
-	/** A revision from which the record held the value the append extends. */
-	after: Revision
-	/** The full record after the commit. */
-	op: PatchSetOp<Schema>
-	/** Fingerprints of the record before and after the commit. */
-	before: RecordFingerprint | undefined
-	result: RecordFingerprint | undefined
-}
-
-/** Compare only plain data whose equality we can prove without serialization. */
-function safelyEqual(
-	before: unknown,
-	after: unknown,
-	seen = new WeakSet<object>(),
-): boolean {
-	if (Object.is(before, after)) return true
-	if (
-		before === null ||
-		after === null ||
-		typeof before !== "object" ||
-		typeof after !== "object"
-	)
-		return false
-	if (seen.has(before) || seen.has(after)) return false
-	seen.add(before)
-	seen.add(after)
-	if (Array.isArray(before) !== Array.isArray(after)) return false
-	if (
-		Object.getPrototypeOf(before) !==
-			(Array.isArray(before) ? Array.prototype : Object.prototype) ||
-		Object.getPrototypeOf(after) !==
-			(Array.isArray(after) ? Array.prototype : Object.prototype)
-	)
-		return false
-	const beforeKeys = Reflect.ownKeys(before)
-	const afterKeys = Reflect.ownKeys(after)
-	if (beforeKeys.length !== afterKeys.length) return false
-	const beforeFields = Object.getOwnPropertyDescriptors(before)
-	const afterFields = Object.getOwnPropertyDescriptors(after)
-	return beforeKeys.every((key) => {
-		const left = beforeFields[key as keyof typeof beforeFields]
-		const right = afterFields[key as keyof typeof afterFields]
-		return (
-			left &&
-			right &&
-			"value" in left &&
-			"value" in right &&
-			safelyEqual(left.value, right.value, seen)
-		)
-	})
-}
-
-function appendedFields(
-	previous: Record<string, unknown> | undefined,
-	next: Record<string, unknown>,
-): DerivedAppend<AnySchema>["fields"] | undefined {
-	if (!previous) return
-	const fields: DerivedAppend<AnySchema>["fields"] = []
-	for (const field of new Set([
-		...Object.keys(previous),
-		...Object.keys(next),
-	])) {
-		const before = previous[field]
-		const after = next[field]
-		const existed = Object.hasOwn(previous, field)
-		const exists = Object.hasOwn(next, field)
-		if (existed && exists && safelyEqual(before, after)) continue
-		const prefix = before ?? ""
-		if (
-			field === "id" ||
-			typeof prefix !== "string" ||
-			typeof after !== "string" ||
-			!after.startsWith(prefix) ||
-			after.length === prefix.length
-		)
-			return
-		fields.push({
-			field,
-			offset: prefix.length,
-			text: after.slice(prefix.length),
-		})
-	}
-	return fields.length ? fields : undefined
 }
 
 function scanWindowRecordToKey<
@@ -441,17 +314,10 @@ export class TandemServer<
 	private readonly schema: RuntimeSchemaDefinition<Schema>
 	private readonly tupleDb: AsyncTupleDatabaseClient<TandemTuple<Schema>>
 	private readonly rng?: RngApi
-	private readonly livePokeTimer?: TimerApi
 	private readonly unsubscribeStorage?: () => void
-	// Revisions are per instance, like cookies; a restart starts a new sequence.
+	// Identifies this instance's server-owned named mutations to their hooks.
 	private readonly instanceId: string
 	private directMutationId = 0
-	private commitCount = 0
-	// The commit that last wrote each recently written record, oldest first.
-	// An append extends the value a record has had since then.
-	private readonly lastWrites = new Map<string, number>()
-	// Records missing from lastWrites last changed at or before this commit.
-	private forgottenWritesThrough = 0
 	// Set while this instance commits, to tell its own writes from others'.
 	private committing = false
 	private closed = false
@@ -473,16 +339,6 @@ export class TandemServer<
 			]),
 		) as unknown as MutateApi<Mutators>
 		this.rng = args.rng
-		const livePokeInterval = args.livePokeInterval ?? 50
-		this.livePokeTimer =
-			typeof livePokeInterval !== "number"
-				? livePokeInterval
-				: livePokeInterval > 0
-					? {
-							waitForNextTick: () =>
-								new Promise((resolve) => setTimeout(resolve, livePokeInterval)),
-						}
-					: undefined
 		this.instanceId = args.rng?.randomId() ?? crypto.randomUUID()
 		const database = new AsyncTupleDatabase(
 			tandemStorageToTupleDatabaseStorage(args.storage),
@@ -492,8 +348,7 @@ export class TandemServer<
 		this.unsubscribeStorage = args.storage.subscribe?.(() => {
 			// This instance's own commits poke clients themselves.
 			if (this.closed || this.committing) return
-			this.forgetLastWrites()
-			this.emitPokes()
+			for (const client of this.syncClients.values()) this.pokeClient(client)
 		})
 	}
 
@@ -578,16 +433,15 @@ export class TandemServer<
 		}).then(() => undefined)
 	}
 
-	connect = ({ clientId, poke }: ClientApi<Schema>) => {
+	connect = ({ clientId, poke }: ClientApi) => {
 		// Wrap so each connection unregisters only itself, even if callers reuse a callback.
-		const connection: ClientApi<Schema>["poke"] = (payload) => poke(payload)
+		const connection: ClientApi["poke"] = () => poke()
 		this.getSyncClient(clientId).pokes.add(connection)
 
 		return Promise.resolve(() => {
 			const client = this.syncClients.get(clientId)
 			client?.pokes.delete(connection)
-			// Forget the view with the last connection. Pokes carry no records
-			// again until a pull, which the transport authorizes, records a view.
+			// Forget the view with the last connection.
 			if (client?.pokes.size === 0) this.syncClients.delete(clientId)
 			return Promise.resolve()
 		})
@@ -705,10 +559,6 @@ export class TandemServer<
 
 		const created: SyncClientState<Schema> = {
 			pokes: new Set(),
-			invalidated: new Set(),
-			live: new Map(),
-			buffer: new LivePayloadBuffer(),
-			throttled: false,
 		}
 		this.syncClients.set(clientId, created)
 		return created
@@ -974,22 +824,12 @@ export class TandemServer<
 		client.view = view
 		client.cookie = nextCookie
 		client.dependencies = dependencies
-		client.invalidated = new Set()
-		client.live = new Map()
-		// The pull returns every buffered change.
-		client.buffer.clear()
 
 		return {
 			cookie: nextCookie,
 			patch: { ...(previous ? {} : { reset: true }), set, remove },
 			lastMutationId,
-			// The run queue orders pulls after every earlier commit.
-			revision: this.revision,
 		}
-	}
-
-	private get revision(): Revision {
-		return { server: this.instanceId, commit: this.commitCount }
 	}
 
 	private async commitTransaction(
@@ -997,14 +837,6 @@ export class TandemServer<
 		options: CommitOptions,
 	): Promise<TandemServerError | undefined> {
 		const writes = transaction.recordWrites()
-		const previous = await Promise.all(
-			writes.set.map(({ key }) =>
-				this.recordDb.get(key as SchemaToTupleSchema<Schema>["key"]),
-			),
-		).catch(
-			(cause) => new TandemServerError({ operation: options.operation, cause }),
-		)
-		if (previous instanceof Error) return previous
 		this.committing = true
 		const hasWrites = await transaction
 			.commit()
@@ -1018,237 +850,38 @@ export class TandemServer<
 		if (hasWrites instanceof Error) return hasWrites
 		if (!hasWrites) return
 
-		this.commitCount += 1
 		const changes: CommitChanges<Schema> = {
-			revision: this.revision,
 			collections: new Set([
 				...writes.set.map(({ key }) => key[1]),
 				...writes.remove.map((key) => key[1]),
 			]),
-			appends: writes.remove.length
-				? undefined
-				: this.deriveAppends(writes.set, previous),
 			pusher: options.operation === "push" ? options.clientId : undefined,
 		}
-		this.recordLastWrites([
-			...writes.set.map(({ key }) => key),
-			...writes.remove,
-		])
-		this.emitLivePokes(changes)
+		this.emitPokes(changes)
 	}
 
 	/**
-	 * Compares each record's committed before-image with its final write.
-	 * Returns undefined unless every write only appended text to string fields
-	 * in a form the collection's codec carries on its own.
+	 * Pokes each client whose queries read a collection the commit changed,
+	 * and the pusher, so it pulls its acknowledgement. No query runs: the pull
+	 * the poke starts decides what changed in the view.
 	 */
-	private deriveAppends(
-		writes: ReturnType<
-			TandemServerTransaction<Schema, Relations>["recordWrites"]
-		>["set"],
-		previous: readonly unknown[],
-	): Map<string, CommitAppend<Schema>> | undefined {
-		const appends = new Map<string, CommitAppend<Schema>>()
-		for (const [index, { key, value }] of writes.entries()) {
-			const before = previous[index] as Record<string, unknown> | undefined
-			const fields = errore.try({
-				try: () => appendedFields(before, value as Record<string, unknown>),
-				catch: () => new Error("Append fields cannot be compared"),
-			})
-			if (!fields || fields instanceof Error) return
-			const valueCodec = this.schema.collections[key[1]].codec
-			const suffixSupported = errore.try({
-				try: () =>
-					!valueCodec ||
-					fields.every(({ field, text }) => {
-						const encoded = errore.try({
-							try: () => valueCodec.encode({ [field]: text }),
-							catch: () => new Error("Append suffix cannot be encoded"),
-						})
-						if (
-							encoded instanceof Error ||
-							typeof (encoded as Record<string, unknown>)[field] !== "string"
-						)
-							return false
-						const decoded = errore.try({
-							try: () => valueCodec.decode(encoded),
-							catch: () => new Error("Append suffix cannot be decoded"),
-						})
-						return (
-							!(decoded instanceof Error) &&
-							(decoded as Record<string, unknown>)[field] === text
-						)
-					}),
-				catch: () => new Error("Append suffix cannot be represented"),
-			})
-			if (suffixSupported !== true) return
-			const append = {
-				collection: key[1],
-				id: (value as Schema[CollectionName<Schema>]).id,
-				fields,
-			} as DerivedAppend<Schema>
-			const id = recordId(append)
-			appends.set(id, {
-				...append,
-				after: {
-					server: this.instanceId,
-					commit: this.lastWrites.get(id) ?? this.forgottenWritesThrough,
-				},
-				op: { collection: key[1], value } as PatchSetOp<Schema>,
-				before: recordFingerprint(before),
-				result: recordFingerprint(value),
-			})
-		}
-		return appends
-	}
-
-	/**
-	 * Another process wrote storage, so any record may have changed since its
-	 * last write here. Appends then wait for a pull read after this point.
-	 */
-	private forgetLastWrites() {
-		this.commitCount += 1
-		this.lastWrites.clear()
-		this.forgottenWritesThrough = this.commitCount
-	}
-
-	/** Remembers this commit as the last write of each record it wrote. */
-	private recordLastWrites(keys: readonly (readonly unknown[])[]) {
-		for (const key of keys) {
-			const id = JSON.stringify(key.slice(1))
-			this.lastWrites.delete(id)
-			this.lastWrites.set(id, this.commitCount)
-		}
-		for (const [id, commit] of this.lastWrites) {
-			if (this.lastWrites.size <= trackedWrites) break
-			this.lastWrites.delete(id)
-			this.forgottenWritesThrough = commit
-		}
-	}
-
-	/**
-	 * Pokes each client whose queries read a collection the commit changed.
-	 * No query runs: the pull the poke starts decides what changed in the view.
-	 * Appends that cannot change any query's records or order go out as live
-	 * payloads instead, so streamed text shows before that pull.
-	 */
-	private emitLivePokes(changes: CommitChanges<Schema>) {
+	private emitPokes(changes: CommitChanges<Schema>) {
 		for (const [clientId, client] of this.syncClients) {
-			if (!client.pokes.size) continue
-			const pusher = clientId === changes.pusher
 			// Before its first pull the server does not know what the client reads.
 			const dependencies = client.dependencies
 			const affected =
+				clientId === changes.pusher ||
 				!dependencies ||
 				[...changes.collections].some((collection) =>
 					dependencies.collections.has(collection),
 				)
-			if (!affected) {
-				// The pusher pulls its acknowledgement at once.
-				if (pusher) this.pokeNow(client)
-				continue
-			}
-			const appends = this.liveAppends(client, changes)
-			if (!appends) {
-				for (const collection of changes.collections)
-					client.invalidated.add(collection)
-				this.pokeNow(client)
-				continue
-			}
-			for (const [id, append] of appends) {
-				client.buffer.add(changes.revision, id, {
-					type: "append",
-					op: append.op,
-					fields: append.fields,
-					after: append.after,
-				})
-				client.live.set(id, append.result)
-			}
-			if (pusher) this.pokeNow(client)
-			else if (appends.size) this.scheduleLivePayload(client)
+			if (affected) this.pokeClient(client)
 		}
 	}
 
-	/**
-	 * The commit's appends to records the client's queries read, if every
-	 * change the client can see is one it may show live: the client has the
-	 * record at its value before the commit, no appended field filters,
-	 * orders, or joins a query on the record's collection, and no change since
-	 * the client's pull can have moved the record out of its view.
-	 */
-	private liveAppends(
-		client: SyncClientState<Schema>,
-		changes: CommitChanges<Schema>,
-	): Map<string, CommitAppend<Schema>> | undefined {
-		const dependencies = client.dependencies
-		if (!dependencies || !changes.appends) return
-		const live = new Map<string, CommitAppend<Schema>>()
-		for (const [id, append] of changes.appends) {
-			if (!dependencies.collections.has(append.collection)) continue
-			const known = client.live.has(id)
-				? client.live.get(id)
-				: client.view?.get(id)?.fingerprint
-			if (known === undefined || known !== append.before) return
-			const membership = dependencies.membershipFields.get(append.collection)
-			if (append.fields.some(({ field }) => membership?.has(field))) return
-			const shifted = dependencies.membershipCollections.get(append.collection)
-			if (
-				[...client.invalidated].some((collection) => shifted?.has(collection))
-			)
-				return
-			live.set(id, append)
-		}
-		return live
-	}
-
-	/**
-	 * Sends a client's buffered changes at once if it has had no payload this
-	 * interval, and otherwise when the interval ends.
-	 */
-	private scheduleLivePayload(client: SyncClientState<Schema>) {
-		if (client.throttled) return
-		this.flushLivePayload(client)
-		if (!this.livePokeTimer) return
-		client.throttled = true
-		const timer = this.livePokeTimer
-		const endInterval = () => {
-			if (this.closed) return
-			if (client.buffer.isEmpty) {
-				client.throttled = false
-				return
-			}
-			this.flushLivePayload(client)
-			void timer.waitForNextTick().then(endInterval)
-		}
-		void timer.waitForNextTick().then(endInterval)
-	}
-
-	private flushLivePayload(client: SyncClientState<Schema>) {
-		const payload = client.buffer.take()
-		if (payload) this.pokeClient(client, payload)
-	}
-
-	/** Sends buffered appends, then a bare poke; neither waits for the interval. */
-	private pokeNow(client: SyncClientState<Schema>) {
-		this.flushLivePayload(client)
-		this.pokeClient(client)
-	}
-
-	private emitPokes() {
-		for (const client of this.syncClients.values()) {
-			// Any record may have changed.
-			for (const collection of client.dependencies?.collections ?? [])
-				client.invalidated.add(collection)
-			this.pokeNow(client)
-		}
-	}
-
-	private pokeClient(
-		client: SyncClientState<Schema>,
-		payload?: PokePayload<Schema>,
-	) {
+	private pokeClient(client: SyncClientState<Schema>) {
 		for (const poke of client.pokes) {
-			const result = errore.try(() => poke(payload))
+			const result = errore.try(() => poke())
 			if (result instanceof Error) {
 				console.error(
 					new TandemServerError({ operation: "poke", cause: result }),

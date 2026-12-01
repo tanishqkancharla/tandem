@@ -14,14 +14,11 @@ export type {
 	RemoteInvalidRequestError,
 	RemoteMutationGapError,
 	RemoteRequestError,
-	PokeAppendOp,
-	PokePayload,
 	PushResponse,
 	PullResponse,
-	Revision,
 	SyncEngineArgs,
 } from "./sync/SyncEngine.js"
-export { PatchApi, PokeApi } from "./sync/SyncEngine.js"
+export { PatchApi } from "./sync/SyncEngine.js"
 export { connectTandemEventSource } from "./sync/TandemEventSource.js"
 export type {
 	TandemEventSourceApi,
@@ -30,7 +27,6 @@ export type {
 } from "./sync/TandemEventSource.js"
 export { Transaction } from "./transaction/Transaction.js"
 export type {
-	AppendableField,
 	Mutation,
 	MutationId,
 	MutationOp,

@@ -1,6 +1,6 @@
 # Build streaming chat
 
-A shared append mutation can receive text from a browser client, from a server-hosted client SDK, or directly from server code. In every case, the server commits the final record and subscribed clients receive live pokes followed by a confirming pull.
+A shared append mutation can receive text from a browser client, from a server-hosted client SDK, or directly from server code. In every case, the server commits the final record and subscribed clients receive a poke and pull the new text.
 
 The runnable [agent chat test](https://github.com/tanishqkancharla/tandem/blob/main/examples/agent-chat/apps/server/test/AgentChatMutators.e2e.spec.ts) uses the server process to generate a reply. It covers a lost push response, a stop request, authorization, and the final text.
 
@@ -53,7 +53,7 @@ const finishReply = defineMutator(schema, {
 })
 ```
 
-The server serializes named mutations, so concurrent calls read the latest committed text. Its sync path derives compact append pokes when the final record differs only by string growth and the field codec can represent the suffix. Other changes, such as a status change, send a bare poke, and viewers pull the record. A pending client call replays its recorded set during rebase, so its optimistic text can briefly cover newer live text until the confirming pull.
+The server serializes named mutations, so concurrent calls read the latest committed text. Each commit pokes the reply's viewers, and their pulls fetch the record; pokes that arrive during a pull share one follow-up pull. A pending client call replays its recorded set during rebase, so its optimistic text can briefly cover newer server text until the confirming pull.
 
 ## Register the server once
 
@@ -138,7 +138,7 @@ const remote: RemoteApi<ChatSchema> = {
 
 ## Receive updates in a client
 
-Subscribe to the thread before expecting another writer's records. The subscription builds the client's scan window; the remote connection then receives live pokes and confirming pulls.
+Subscribe to the thread before expecting another writer's records. The subscription builds the client's scan window; the remote connection then receives pokes, and each starts a pull.
 
 ```ts
 const client = new TandemClient({ schema, mutators, remote })

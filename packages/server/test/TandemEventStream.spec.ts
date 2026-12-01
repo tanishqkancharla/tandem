@@ -1,13 +1,4 @@
-import {
-	codec,
-	collection,
-	date,
-	defineSchema,
-	partialObject,
-	PokeApi,
-	string,
-	tag,
-} from "@tanishqkancharla/tandem-core"
+import { collection, defineSchema, tag } from "@tanishqkancharla/tandem-core"
 import type { ClientId, MutationId } from "@tanishqkancharla/tandem-core"
 import { expect, onTestFinished, test, vi } from "vitest"
 import { createTandemEventStreamResponse, TandemServer } from "../src/index.js"
@@ -93,73 +84,23 @@ test("streams a ready event and then pokes for server and client writes", async 
 	await server.close()
 })
 
-test("a poke event carries appended text, encoded with collection codecs", async () => {
-	type Event = { id: number; title: string; startAt: Date }
-	const eventSchema = defineSchema({
-		events: collection<Event>({
-			codec: partialObject({
-				id: codec<number, string>(
-					"eventId",
-					(id) => `event-${id}`,
-					(id) => Number((id as string).slice(6)),
-				),
-				title: string,
-				startAt: date,
-			}),
-		}),
-	})
-	const server = new TandemServer({
-		schema: eventSchema,
-		relations: {},
-		storage: new TestTandemServerStorage<{ events: Event }>(),
-	})
-	const event = {
-		id: 42,
-		title: "Launch",
-		startAt: new Date("2026-03-04T18:30:00.000Z"),
-	}
+test("a poke carries no data, even for a viewer whose text grew", async () => {
+	const server = createServer()
 	const tx = server.transact()
-	tx.set("events", event)
+	tx.set("users", { id: "user-1", name: "Ada" })
 	await server.commit(tx)
 	const clientId = tag<ClientId>("viewer")
 	const events = readEvents(
-		await createTandemEventStreamResponse({
-			remote: server,
-			clientId,
-			schema: eventSchema,
-		}),
+		await createTandemEventStreamResponse({ remote: server, clientId }),
 	)
 	expect(await events.next()).toBe("event: ready\ndata:")
-	await server.pull({ clientId, scanWindow: [{ collection: "events" }] })
+	await server.pull({ clientId, scanWindow: [{ collection: "users" }] })
 
 	const appendTx = server.transact()
-	appendTx.set("events", { ...event, title: "Launch day" })
+	appendTx.set("users", { id: "user-1", name: "Ada Lovelace" })
 	await server.commit(appendTx)
-	const removeTx = server.transact()
-	removeTx.remove("events", 42)
-	await server.commit(removeTx)
 
-	// The append's frame decodes back to the runtime identity and text.
-	const frame = await events.next()
-	expect(frame).toMatch(/"id":"event-42"/)
-	expect(
-		PokeApi.codec(eventSchema).decode(
-			JSON.parse(frame!.replace("event: poke\ndata: ", "")),
-		),
-	).toEqual({
-		revision: expect.any(Object),
-		append: [
-			{
-				collection: "events",
-				id: 42,
-				field: "title",
-				offset: 6,
-				text: " day",
-				after: expect.any(Object),
-			},
-		],
-	})
-	// The delete is a bare poke; the pull it starts removes the record.
+	// The client learns the new text from the pull this poke starts.
 	expect(await events.next()).toBe("event: poke\ndata:")
 
 	await events.reader.cancel()

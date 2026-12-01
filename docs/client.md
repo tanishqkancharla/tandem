@@ -29,8 +29,6 @@ await client.connect()
 | `clientStorage`              | Optional persistent replica cache.                                          |
 | `clientStorageWriteInterval` | Batch local persistence; defaults to 120 ms.                                |
 | `syncInterval`               | Batch sync work; defaults to 150 ms.                                        |
-| `livePullDelay`              | Confirm live payloads after 200 ms without a new payload by default.        |
-| `livePullMaxDelay`           | Confirm live payloads within 1 s by default, even during a stream.          |
 | `tabs`                       | Shared browser replica settings, or `false` to disable sharing.             |
 | `logger`, `rng`              | Optional logging and random ID dependencies.                                |
 

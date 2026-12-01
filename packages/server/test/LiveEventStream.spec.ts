@@ -33,15 +33,13 @@ const schema = defineSchema({
 				(id) => `event-${id}`,
 				(id) => Number((id as string).slice(6)),
 			),
-			// Reversing does not map concatenation to concatenation, so an
-			// appended fragment must go through the codec on its own.
 			title: codec<string, string>("reversed", reverse, reverse),
 			startAt: date,
 		}),
 	}),
 })
 
-test("server-sent pokes show codec-backed appends before any pull returns them", async () => {
+test("server-sent pokes start pulls that deliver codec-backed changes", async () => {
 	await using cleanup = new errore.AsyncDisposableStack()
 	const server = new TandemServer({
 		schema,
@@ -64,7 +62,6 @@ test("server-sent pokes show codec-backed appends before any pull returns them",
 		const stream = await createTandemEventStreamResponse({
 			remote: server,
 			clientId: tag<ClientId>(url.searchParams.get("clientId")!),
-			schema,
 			signal: events.signal,
 		})
 		response.writeHead(stream.status, Object.fromEntries(stream.headers))
@@ -84,31 +81,22 @@ test("server-sent pokes show codec-backed appends before any pull returns them",
 	cleanup.defer(() => events.abort())
 	const { port } = httpServer.address() as AddressInfo
 
-	// Once the stream is ready, pulls wait until the test ends, so only pokes deliver.
 	let streamReady = false
-	const { promise: released, resolve: release } = Promise.withResolvers<void>()
-	cleanup.defer(() => release())
 	const remote: RemoteApi<EventSchema> = {
 		connect: ({ clientId, poke }) =>
 			Promise.resolve(
 				connectTandemEventSource({
 					url: `http://localhost:${port}/?clientId=${clientId}`,
-					// The ready event's pull runs once the stream is registered, so
-					// it records the client's view; later pulls wait.
-					poke: async (payload) => {
-						await poke(payload)
-						if (!payload) streamReady = true
+					poke: async () => {
+						await poke()
+						streamReady = true
 					},
-					schema,
 					pullInterval: null,
 					// Node has no global EventSource without a flag.
 					EventSource,
 				}),
 			),
-		pull: async (args) => {
-			if (streamReady) await released
-			return server.pull(args)
-		},
+		pull: (args) => server.pull(args),
 		push: (args) => server.push(args),
 	}
 	const client = new TandemClient<EventSchema, {}>({
@@ -132,7 +120,7 @@ test("server-sent pokes show codec-backed appends before any pull returns them",
 		Date,
 	)
 
-	// An append carries only its text, decoded by the field's codec.
+	// With no periodic pulls, only the poke's pull can deliver the new title.
 	const appendTx = server.transact()
 	appendTx.set("events", { ...event, title: event.title + " party" })
 	await server.commit(appendTx)

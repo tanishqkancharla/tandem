@@ -98,7 +98,6 @@ if (!clientId) return new Response("Missing clientId", { status: 400 })
 return createTandemEventStreamResponse({
 	remote: this.server,
 	clientId: tag<ClientId>(clientId),
-	schema,
 	signal: request.signal,
 })
 ```
@@ -109,7 +108,7 @@ Forward both requests and streams to the same named object:
 return env.SYNC.getByName("app").fetch(request)
 ```
 
-In an existing Worker, route only the sync paths here and keep your other handlers. Use your application's authentication and authorization for pushes, pulls, and the SSE route; live events can contain records. The standalone example has no authentication. Backend jobs should also write through this object's Tandem server, rather than updating synced tables independently.
+In an existing Worker, route only the sync paths here and keep your other handlers. Use your application's authentication and authorization for pushes, pulls, and the SSE route. The standalone example has no authentication. Backend jobs should also write through this object's Tandem server, rather than updating synced tables independently.
 
 ## 4. Connect clients
 

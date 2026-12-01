@@ -68,7 +68,6 @@ app.get("/api/tandem/events", async (c) => {
 	return createTandemEventStreamResponse({
 		remote: tandem,
 		clientId: tag<ClientId>(id),
-		schema,
 		signal: AbortSignal.any([c.req.raw.signal, eventStreams.signal]),
 	})
 })

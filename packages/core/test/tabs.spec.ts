@@ -149,7 +149,7 @@ function createTabs<Schema extends AnySchema>({
 			close: () => storage.close(),
 		}
 		const network: RemoteApi<Schema> = {
-			connect: async (api: ClientApi<Schema>) => {
+			connect: async (api: ClientApi) => {
 				if (!alive) return never()
 				if (remote.down) return unavailable
 				remote.connecting++
@@ -160,7 +160,7 @@ function createTabs<Schema extends AnySchema>({
 					)
 				const connected = await server.connect({
 					...api,
-					poke: (payload) => (alive ? api.poke(payload) : Promise.resolve()),
+					poke: () => (alive ? api.poke() : Promise.resolve()),
 				})
 				if (typeof connected !== "function") return connected
 				return async () => {

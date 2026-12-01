@@ -200,22 +200,14 @@ class ChatServer {
 
 	/**
 	 * The JSON transport a browser would use, with slow pull responses. It
-	 * counts the pulls and live payloads it carries.
+	 * counts the pulls it carries.
 	 */
 	remote({ pullLatency }: { pullLatency: number }) {
-		const traffic = { pulls: 0, payloads: 0, appends: 0 }
+		const traffic = { pulls: 0 }
 		const overJson = <Value>(value: Value): Value =>
 			JSON.parse(JSON.stringify(value)) as Value
 		const remote: RemoteApi<ChatSchema> = {
-			connect: (client) =>
-				this.tandem.connect({
-					...client,
-					poke: (payload) => {
-						if (payload) traffic.payloads += 1
-						if (payload?.append) traffic.appends += 1
-						return client.poke(payload && overJson(payload))
-					},
-				}),
+			connect: (client) => this.tandem.connect(client),
 			push: async (args) => {
 				// Drop forbidden operations but keep each mutation, so the client's
 				// next pull acknowledges it and restores the server's value. An error
@@ -412,7 +404,7 @@ const test = baseTest.extend<{
 	) => Promise<{
 		client: TandemClient<ChatSchema, typeof relations>
 		seen: Snapshot[]
-		traffic: { pulls: number; payloads: number; appends: number }
+		traffic: { pulls: number }
 	}>
 }>({
 	filePath: async ({}, use) => {
@@ -505,19 +497,13 @@ test("every viewer sees a long reply only grow, with a bounded number of pulls",
 		expect(
 			seen.slice(0, -1).every(({ status }) => status === "streaming"),
 		).toBe(true)
-		// Hundreds of appends reach each viewer in a few payloads per second
-		// and about one pull per second, not one of each per token. New
-		// records and status changes are not appends: the user message, the
-		// reply, its part, and the final status each add a pull.
+		// Each viewer sees text arrive in steps, through pulls alone. Pokes that
+		// arrive while a pull runs share one follow-up pull, so a viewer pulls
+		// at most once per pull round trip, not once per token.
 		const pulls = traffic.pulls - before[index]!.pulls
-		const payloads = traffic.payloads - before[index]!.payloads
 		expect(seen.length).toBeGreaterThan(3)
-		expect(traffic.appends).toBeGreaterThan(0)
-		// A loaded machine stretches the stream, so pulls get the same headroom
-		// payloads do; the token stream itself costs none.
-		expect(pulls).toBeLessThanOrEqual(Math.ceil(seconds) + 8)
-		expect(pulls).toBeLessThan(tokens.length / 20)
-		expect(payloads).toBeLessThanOrEqual(Math.ceil(seconds * 20) + 3)
+		expect(pulls).toBeLessThan(tokens.length / 2)
+		expect(pulls).toBeLessThanOrEqual(Math.ceil((seconds * 1_000) / 15) + 8)
 	}
 	// The waits above allow ten seconds; a loaded machine needs them.
 }, 15_000)

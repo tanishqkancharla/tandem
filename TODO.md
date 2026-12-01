@@ -10,7 +10,7 @@
 
 ## Server sync follow-up
 
-- Persist server revisions, client mutation acknowledgements, scan windows, and synced record keys.
+- Persist client mutation acknowledgements, scan windows, and synced record keys.
 - Decide whether the next protocol keeps the current `remote` terminology.
 - Specify reset versus incremental pull behavior.
 - Specify retry and idempotency semantics for pushes and pulls.

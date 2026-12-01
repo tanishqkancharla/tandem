@@ -30,7 +30,7 @@ The workspace applies `patches/@holocron.so__vite@0.38.0.patch` to render Holocr
 
 - [Overview](overview.md): what Tandem is and how the pieces fit together
 - [Quickstart](quickstart.md): build a synced todo app with React
-- [How sync works](sync.md): mutations, push, pull, rebase, and live records
+- [How sync works](sync.md): mutations, push, pull, pokes, and rebase
 
 ## How-to guides
 

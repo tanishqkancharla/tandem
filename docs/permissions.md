@@ -2,7 +2,7 @@
 
 Enforce permissions in your application's sync endpoints: authenticate the caller, restrict what they can read, and check what they can write. Tandem has no built-in users, roles, or read permission rules.
 
-Protect all three operations: `push`, `pull`, and the live event connection. Live events can carry records, so authenticating only the HTTP push and pull routes is insufficient.
+Protect all three operations: `push`, `pull`, and the live event connection. Live events reveal when data changes and keep a client's view registered, so authenticating only the HTTP push and pull routes is insufficient.
 
 ## Example: sync one authorized workspace
 
@@ -28,7 +28,6 @@ async function syncEndpoint(request: Request) {
 		return createTandemEventStreamResponse({
 			remote: server,
 			clientId: input.clientId,
-			schema,
 			signal: request.signal,
 		})
 	}
@@ -48,7 +47,7 @@ Mount this on your push/pull and event routes. The helpers belong to your app: a
 
 `workspaceServer` reuses a server with isolated storage and registered named mutations. Separate instances over one unfiltered database do not isolate records. Scope client storage and tab sharing by user and workspace too.
 
-For row-level access within a workspace, enforce the allowed filters on the server before calling `pull`, including every relation include. A client-supplied `where` or `select` is not a permission rule; sync sends full records. Filtering the returned patch is too late because later live payloads use the view Tandem recorded during the pull.
+For row-level access within a workspace, enforce the allowed filters on the server before calling `pull`, including every relation include. A client-supplied `where` or `select` is not a permission rule; sync sends full records. Filtering the returned patch is too late because later pokes and pulls use the view Tandem recorded during the pull.
 
 ## Check writes with named mutation hooks
 

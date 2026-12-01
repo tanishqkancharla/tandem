@@ -822,8 +822,6 @@ describe("Deterministic simulation testing", () => {
 				(record.type === "serverAppend" && serverOwnedIds.includes(record.id)),
 		)
 		expect(serverOwnedWrites.length).toBeGreaterThan(5)
-		// Appended text reached clients live, not only through pulls.
-		expect(result.stats.appendPayloadsDelivered).toBeGreaterThan(0)
 		expect(
 			result.trace.some(
 				(record) => record.type === "drop" && record.fault === "pokeLost",
@@ -832,24 +830,7 @@ describe("Deterministic simulation testing", () => {
 		expect(result.violation).toBeUndefined()
 	})
 
-	it("merges bursts of server appends into single payloads under faults", async () => {
-		// A streaming workload: the server writes most commits, mostly appends.
-		const result = await new DstSimulation({
-			seed: 3,
-			steps: 300,
-			faultRate: 0.1,
-			crashRate: 0.02,
-			serverWriteRate: 0.9,
-			serverAppendRate: 0.95,
-		}).execute()
-
-		expect(result.trace.some(({ type }) => type === "serverTick")).toBe(true)
-		// Text from several commits reached a client as one append.
-		expect(result.stats.mergedAppendsDelivered).toBeGreaterThan(0)
-		expect(result.violation).toBeUndefined()
-	})
-
-	it("shows appended text before the pull and never applies a reordered append out of order", async () => {
+	it("delivers server appends through the pull each poke starts", async () => {
 		await using world = await DstWorld.start({ seed: 7 })
 		const reply = {
 			id: "reply-1",
@@ -873,55 +854,46 @@ describe("Deterministic simulation testing", () => {
 		await world.apply(step++, { type: "serverSet", item: reply })
 		await world.settle()
 		await runClient1()
-		expect(world.inventoryOf("client1").tasks).toEqual([reply])
 
-		// Two appends in separate intervals send two payloads.
+		// A poke carries no records, so the text waits for the pull.
 		await world.apply(step++, {
 			type: "serverAppend",
 			id: reply.id,
 			text: " t1",
 		})
 		await world.settle()
-		const older = world.pending().find(({ label }) => label === "client1.poke")!
+
+		expect(world.inventoryOf("client1").tasks).toEqual([reply])
+
+		await runClient1()
+
+		expect(world.inventoryOf("client1").tasks).toEqual([
+			{ ...reply, text: "First chunk t1" },
+		])
+
+		// Appends made before the client pulls arrive together, in order.
 		await world.apply(step++, {
 			type: "serverAppend",
 			id: reply.id,
 			text: " t2",
 		})
+		await world.apply(step++, {
+			type: "serverAppend",
+			id: reply.id,
+			text: " t3",
+		})
 		await world.settle()
-		await world.apply(step++, { type: "serverTick" })
-		await world.settle()
-		const newer = world
-			.pending()
-			.find(
-				({ label, name }) => label === "client1.poke" && name !== older.name,
-			)!
-
-		// The later payload does not extend the text the client has, so it waits.
-		await world.apply(step++, { type: "advance", call: newer.name })
-		await world.settle()
-		expect(world.inventoryOf("client1").tasks).toEqual([reply])
-
-		// The earlier one does, and shows before any pull.
-		await world.apply(step++, { type: "advance", call: older.name })
-		await world.settle()
-		expect(world.inventoryOf("client1").tasks).toEqual([
-			{ ...reply, text: "First chunk t1" },
-		])
 		await runClient1()
-		expect(world.inventoryOf("client1").tasks).toEqual([
-			{ ...reply, text: "First chunk t1 t2" },
-		])
-		expect(
-			world.subscriptions("client1").get("inventory-tasks")?.snapshots,
-		).not.toContainEqual([{ ...reply, text: "First chunk t2" }])
 
-		// A delete is a bare poke; its pull removes the record.
+		expect(world.inventoryOf("client1").tasks).toEqual([
+			{ ...reply, text: "First chunk t1 t2 t3" },
+		])
+
+		// A delete reaches the client the same way.
 		await world.apply(step++, { type: "serverRemove", id: reply.id })
 		await world.settle()
-		await world.apply(step++, { type: "serverTick" })
-		await world.settle()
 		await runClient1()
+
 		expect(world.inventoryOf("client1").tasks).toEqual([])
 		expect((await world.finish()).violation).toBeUndefined()
 	})

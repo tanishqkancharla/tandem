@@ -19,7 +19,7 @@ export function createRemote(
 	baseUrl: string,
 	EventSource?: TandemEventSourceConstructor,
 ): RemoteApi<AppSchema> {
-	const pokes = new Map<ClientId, ClientApi<AppSchema>["poke"]>()
+	const pokes = new Map<ClientId, ClientApi["poke"]>()
 	async function call<Action extends "push" | "pull">(
 		action: Action,
 		args: unknown,
@@ -46,7 +46,6 @@ export function createRemote(
 			const disconnect = connectTandemEventSource({
 				url,
 				poke,
-				schema,
 				EventSource,
 			})
 			pokes.set(clientId, poke)

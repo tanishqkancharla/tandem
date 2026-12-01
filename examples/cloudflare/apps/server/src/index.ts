@@ -67,7 +67,6 @@ export class SyncObject {
 			return createTandemEventStreamResponse({
 				remote: this.server,
 				clientId: tag<ClientId>(clientId),
-				schema,
 				signal: request.signal,
 			})
 		}

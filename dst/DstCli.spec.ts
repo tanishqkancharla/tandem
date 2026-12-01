@@ -126,7 +126,7 @@ describe("DST CLI coverage and recovery", () => {
 		"continues after a first-seed violation and gates its exit with --fail-on-violation=%s",
 		(failOnViolation) => {
 			const directory = temporaryDirectory()
-			// Ordinary lost-notification mismatches at seeds 14 and 16 must not
+			// Ordinary lost-notification mismatches at seeds 21 and 23 must not
 			// stop the healthy seeds between them from running.
 			const result = childProcess.spawnSync(
 				process.execPath,
@@ -137,7 +137,7 @@ describe("DST CLI coverage and recovery", () => {
 					"--runs",
 					"5",
 					"--seed",
-					"14",
+					"21",
 					"--steps",
 					"300",
 					"--client-count",
@@ -156,17 +156,17 @@ describe("DST CLI coverage and recovery", () => {
 				],
 				{ cwd: new URL(".", import.meta.url), encoding: "utf8" },
 			)
-			const artifactPath = path.join(directory, "seed-14.jsonl")
+			const artifactPath = path.join(directory, "seed-21.jsonl")
 			const artifact = parseArtifact(fs.readFileSync(artifactPath, "utf8"))
 
 			expect(result.status, result.stderr).toBe(failOnViolation ? 1 : 0)
 			expect(result.stdout).toContain("| 3 | 2 | 0 | 0 | 0 |")
-			expect(result.stdout).toContain("seed 14 (violation)")
-			expect(result.stdout).toContain("seed 16 (violation)")
+			expect(result.stdout).toContain("seed 21 (violation)")
+			expect(result.stdout).toContain("seed 23 (violation)")
 			expect(result.stdout).toContain(`pnpm dst:run --replay '${artifactPath}'`)
 			expect(fs.readdirSync(directory).sort()).toEqual([
-				"seed-14.jsonl",
-				"seed-16.jsonl",
+				"seed-21.jsonl",
+				"seed-23.jsonl",
 			])
 			expect(artifact.outcome?.violation).toMatchObject({
 				kind: "subscriptionView",

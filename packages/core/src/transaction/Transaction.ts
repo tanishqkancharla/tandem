@@ -133,18 +133,6 @@ export type Mutation<Schema extends AnySchema> = {
 	mutator?: MutatorCall
 }
 
-/** String fields that a compact live poke can extend, excluding identity. */
-export type AppendableField<Record> = {
-	[Field in keyof Record]-?: Field extends "id"
-		? never
-		: Exclude<Record[Field], undefined> extends string
-			? string extends Exclude<Record[Field], undefined>
-				? Field
-				: never
-			: never
-}[keyof Record] &
-	string
-
 /** @internal */
 export class UpdatePayloadError extends errore.createTaggedError({
 	name: "UpdatePayloadError",

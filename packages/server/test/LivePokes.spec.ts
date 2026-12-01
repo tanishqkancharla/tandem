@@ -7,7 +7,6 @@ import {
 import type {
 	ClientId,
 	MutationId,
-	PokePayload,
 	ScanWindow,
 } from "@tanishqkancharla/tandem-core"
 import { assert, expect, test as baseTest } from "vitest"
@@ -46,11 +45,11 @@ const message = (id: string, overrides: Partial<Message> = {}): Message => ({
 
 const test = baseTest.extend<{
 	server: ChatServer
-	/** Connects a client, pulls its window, and records every poke it receives. */
+	/** Connects a client, pulls its window, and counts the pokes it receives. */
 	viewer: (
 		name: string,
 		scanWindow: ScanWindow<ChatSchema>,
-	) => Promise<(PokePayload<ChatSchema> | undefined)[]>
+	) => Promise<number[]>
 	commit: (
 		write: (tx: ReturnType<ChatServer["transact"]>) => void,
 	) => Promise<void>
@@ -60,20 +59,18 @@ const test = baseTest.extend<{
 			schema,
 			relations,
 			storage: new TestTandemServerStorage<ChatSchema>(),
-			// Each commit's payload goes out on its own; batching has its own tests.
-			livePokeInterval: 0,
 		})
 		await use(server)
 		await server.close()
 	},
 	viewer: async ({ server }, use) => {
 		await use(async (name, scanWindow) => {
-			const pokes: (PokePayload<ChatSchema> | undefined)[] = []
+			const pokes: number[] = []
 			const clientId = tag<ClientId>(name)
 			await server.connect({
 				clientId,
-				poke: (payload) => {
-					pokes.push(payload)
+				poke: () => {
+					pokes.push(pokes.length + 1)
 					return Promise.resolve()
 				},
 			})
@@ -90,7 +87,7 @@ const test = baseTest.extend<{
 	},
 })
 
-test("a commit bare-pokes each viewer whose queries read a collection it changed", async ({
+test("a commit pokes each viewer whose queries read a collection it changed", async ({
 	server,
 	viewer,
 	commit,
@@ -116,17 +113,17 @@ test("a commit bare-pokes each viewer whose queries read a collection it changed
 	await commit((tx) =>
 		tx.set("messages", message("m2", { threadId: "thread-2" })),
 	)
-	expect(threadOne).toEqual([undefined])
-	expect(withMessages).toEqual([undefined])
+	expect(threadOne).toEqual([1])
+	expect(withMessages).toEqual([1])
 	expect(threadTitles).toEqual([])
 
 	// A partial update pokes too; the pull it starts sends the full record.
 	const viewTx = server.transact()
 	await viewTx.update("threads", "thread-1", { title: "Renamed" })
 	await server.commit(viewTx)
-	expect(threadTitles).toEqual([undefined])
-	expect(withMessages).toEqual([undefined, undefined])
-	expect(threadOne).toEqual([undefined])
+	expect(threadTitles).toEqual([1])
+	expect(withMessages).toEqual([1, 2])
+	expect(threadOne).toEqual([1])
 })
 
 test("an ordinary commit runs no viewer's query", async () => {
@@ -165,7 +162,7 @@ test("an ordinary commit runs no viewer's query", async () => {
 		return scans
 	}
 
-	// The commit reads the record it replaces, however many clients watch.
+	// Watching clients add no reads to a commit.
 	const alone = await scansPerCommit(0)
 	expect(await scansPerCommit(10)).toBe(alone)
 	expect(alone).toBeLessThanOrEqual(2)
@@ -178,7 +175,7 @@ test("only the pusher hears a push outside every viewer's collections", async ({
 	const pusherPokes = await viewer("pusher", [{ collection: "threads" }])
 	const otherPokes = await viewer("other", [{ collection: "threads" }])
 
-	// The pusher still gets a bare poke, so its pull acknowledges the mutation.
+	// The pusher still gets a poke, so its pull acknowledges the mutation.
 	await server.push({
 		clientId: tag<ClientId>("pusher"),
 		mutations: [
@@ -194,25 +191,8 @@ test("only the pusher hears a push outside every viewer's collections", async ({
 			},
 		],
 	})
-	expect(pusherPokes).toEqual([undefined])
+	expect(pusherPokes).toEqual([1])
 	expect(otherPokes).toEqual([])
-})
-
-test("a new server instance numbers revisions under a new identity", async () => {
-	const storage = new TestTandemServerStorage<ChatSchema>()
-	const clientId = tag<ClientId>("client")
-	const scanWindow: ScanWindow<ChatSchema> = [{ collection: "messages" }]
-	const revisions = []
-	for (const _restart of [1, 2]) {
-		const server = new TandemServer({ schema, relations, storage })
-		const pulled = await server.pull({ clientId, scanWindow })
-		assert(!("error" in pulled))
-		revisions.push(pulled.revision)
-	}
-
-	expect(revisions[0]!.commit).toBe(0)
-	expect(revisions[1]!.commit).toBe(0)
-	expect(revisions[0]!.server).not.toBe(revisions[1]!.server)
 })
 
 test("a commit that shifts an offset window pokes the viewer, without naming unseen records", async ({
@@ -235,11 +215,11 @@ test("a commit that shifts an offset window pokes the viewer, without naming uns
 
 	// Removing a record before the page moves m3 into view.
 	await commit((tx) => tx.remove("messages", "m1"))
-	expect(pokes).toEqual([undefined])
+	expect(pokes).toEqual([1])
 
 	// So does inserting one before it.
 	await commit((tx) => tx.set("messages", message("m0", { createdAt: 0 })))
-	expect(pokes).toEqual([undefined, undefined])
+	expect(pokes).toEqual([1, 2])
 })
 
 test("the server keeps the collections a pull read, even if the caller changes its array later", async ({
@@ -247,11 +227,11 @@ test("the server keeps the collections a pull read, even if the caller changes i
 	commit,
 }) => {
 	const clientId = tag<ClientId>("in-process")
-	const pokes: (PokePayload<ChatSchema> | undefined)[] = []
+	const pokes: number[] = []
 	await server.connect({
 		clientId,
-		poke: (payload) => {
-			pokes.push(payload)
+		poke: () => {
+			pokes.push(pokes.length + 1)
 			return Promise.resolve()
 		},
 	})
@@ -267,14 +247,14 @@ test("the server keeps the collections a pull read, even if the caller changes i
 	expect(pokes).toEqual([])
 })
 
-test("closing a client's last connection forgets its view, so a reconnect gets bare pokes until it pulls", async ({
+test("closing a client's last connection forgets its view, so a reconnect hears every commit until it pulls", async ({
 	server,
 	commit,
 }) => {
 	const clientId = tag<ClientId>("revoked")
-	const pokes: (PokePayload<ChatSchema> | undefined)[] = []
-	const poke = (payload?: PokePayload<ChatSchema>) => {
-		pokes.push(payload)
+	const pokes: number[] = []
+	const poke = () => {
+		pokes.push(pokes.length + 1)
 		return Promise.resolve()
 	}
 	const disconnect = await server.connect({ clientId, poke })
@@ -284,7 +264,7 @@ test("closing a client's last connection forgets its view, so a reconnect gets b
 	await server.connect({ clientId, poke })
 	await commit((tx) => tx.set("messages", message("after-close")))
 
-	expect(pokes).toEqual([undefined])
+	expect(pokes).toEqual([1])
 })
 
 test("a pull that runs after the last connection closed records no view", async ({
@@ -293,9 +273,9 @@ test("a pull that runs after the last connection closed records no view", async 
 }) => {
 	const clientId = tag<ClientId>("revoked")
 	const scanWindow: ScanWindow<ChatSchema> = [{ collection: "messages" }]
-	const pokes: (PokePayload<ChatSchema> | undefined)[] = []
-	const poke = (payload?: PokePayload<ChatSchema>) => {
-		pokes.push(payload)
+	const pokes: number[] = []
+	const poke = () => {
+		pokes.push(pokes.length + 1)
 		return Promise.resolve()
 	}
 	const disconnect = await server.connect({ clientId, poke })
@@ -311,5 +291,5 @@ test("a pull that runs after the last connection closed records no view", async 
 
 	await server.connect({ clientId, poke })
 	await commit((tx) => tx.set("messages", message("after-close")))
-	expect(pokes).toEqual([undefined])
+	expect(pokes).toEqual([1])
 })

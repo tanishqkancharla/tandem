@@ -190,11 +190,7 @@ class ChatServer {
 		const overJson = <Value>(value: Value): Value =>
 			JSON.parse(JSON.stringify(value)) as Value
 		return {
-			connect: (client) =>
-				this.tandem.connect({
-					...client,
-					poke: (payload) => client.poke(payload && overJson(payload)),
-				}),
+			connect: (client) => this.tandem.connect(client),
 			push: async (args) => {
 				// With mutators, the push refuses raw set/update/remove operations.
 				const response = await this.tandem.push(overJson(args), {
