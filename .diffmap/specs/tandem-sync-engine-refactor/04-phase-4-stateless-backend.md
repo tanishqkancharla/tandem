@@ -72,7 +72,7 @@ interface TandemBackendStorageApi<Schema> {
 +    ├── lastMutationId = read tandem_clients # serial for this scope
 +    ├── authorize and run the mutator against tx
 +    └── commit records and tandem_clients ) # commit releases the lock
- engine.commit(writes) # after the transaction commits
+ engine.commit(collections, pusher) # after the transaction commits
 
  TandemBackend.readPull(args) [[packages/server/src/TandemServer.ts#TandemServer.readPull]]
 +├── storage.readTransaction((tx) => read tandem_clients and the scan window)

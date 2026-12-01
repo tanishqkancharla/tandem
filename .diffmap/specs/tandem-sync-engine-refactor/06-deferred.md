@@ -4,29 +4,19 @@ These changes help in some cases but are not needed to run Tandem on serverless 
 
 | Work | Problem it solves | Trigger |
 | --- | --- | --- |
-| [Exact pokes](#exact-pokes) | Clients pull for writes that cannot change their results | Empty pulls measured high in a real or example app |
+| [What commits tell the engine](#what-commits-tell-the-engine) | Clients pull for writes that cannot change their results | Open; revisit before Phase 5, with empty pulls measured |
 | [Persist views](#persist-views) | Pulls after a restart, or on a stateless backend, resend every record | Full-snapshot pulls measured as too large |
 | [Pull after push](#pull-after-push) | A pusher depends on a poke to clear its pending mutation | A custom remote or engine that cannot poke the pusher |
 | [Durable Object adapter](#durable-object-adapter) | SSE keeps objects awake and billed; apps copy request decoding | An app needs hibernation, or asks for the adapter |
 | [Rivet adapter](#rivet-adapter) | No Rivet guide | An app asks |
 
-## Exact pokes
+## What commits tell the engine
 
-**Problem.** The engine pokes every client whose window reads a collection the commit wrote ([[packages/server/src/TandemServer.ts#TandemServer.emitPokes]]). In a scope where clients watch different projects, a write to project A makes clients watching project B pull, and their pulls return nothing. Each wasted pull scans every row of each collection the window reads ([[packages/server/src/storage/TandemServerSqlStorage.ts#TandemServerSqlStorage.scan]]).
+**Open question.** After [Phase 3](03-phase-3-split.md), `engine.commit` receives only the collections a commit wrote, so the engine pokes every client whose window reads one of them. In a scope where clients watch different projects, a write to project A makes clients watching project B pull, and their pulls return nothing. Each wasted pull scans every row of each collection the window reads ([[packages/backend/src/storage/TandemServerSqlStorage.ts#TandemServerSqlStorage.scan]]).
 
-**Change.** Poke a client only when it has a written record, or when the record's old or new value matches one of its query nodes. The engine indexes clients by record key and by collection, so a write checks only clients that could match. [Phase 3](03-phase-3-split.md) already sends windows and before-and-after values. This adds the record keys each pull returned as a `view` argument to `setWindow`; the rest changes only in the engine.
+Narrowing pokes needs more per write than a collection name, but the model is not settled. Matching each write's record key and before-and-after values against each client's queries ("exact pokes") is one candidate, and not the planned one: `before` costs a storage read per written record, and it puts record values in the engine. Revisit this before [Phase 5](05-phase-5-remote-engine.md) sends commits over the network.
 
-```ts [The rule (proposed)]
-function mayChange(client: SyncClient, write: TandemWrite): boolean {
-	if (client.view.has(write.key)) return true
-	const values = [write.before, write.after].filter((v) => v !== undefined)
-	return values.some((value) =>
-		client.nodes.some((node) => matches(node, write.collection, value)),
-	)
-}
-```
-
-**Measure first.** Add a counter of pulls that return an empty patch after a poke to `dst/` and the todo example. Build this when that share is high in a realistic workload.
+**Measure first.** Add a counter of pulls that return an empty patch after a poke to `dst/` and the todo example.
 
 ## Persist views
 

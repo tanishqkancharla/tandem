@@ -24,7 +24,7 @@ step "Client connects to the engine and pulls through the backend"
   Engine.windows = client: tasks where project = A
 
 step "Another client's push commits task 7 in project A"
-  Fn -> Engine: commit([{ key: task 7, before, after }], pusher)
+  Fn -> Engine: commit(["tasks"], pusher)
   Engine -> Client: poke
   Client -> Fn: pull()
 ```
@@ -36,7 +36,7 @@ In one process, calls arrive in order. Over HTTP they do not, so the engine hand
 | Case | Handling |
 | --- | --- |
 | An older pull's `setWindow` arrives after a newer one | The client sends a sequence number with each pull; the backend passes it on; the engine drops anything older than the newest it has |
-| A commit lands between a pull's read and its `setWindow` | The engine keeps writes from the last few seconds. On `setWindow`, it checks them against the new window and pokes if any match |
+| A commit lands between a pull's read and its `setWindow` | The engine keeps the collections commits wrote in the last few seconds. On `setWindow`, it checks them against the new window and pokes if any match |
 | The backend crashes after committing, before `engine.commit` | Nobody is poked; the client's 60-second fallback pull repairs it |
 
 ## Auth

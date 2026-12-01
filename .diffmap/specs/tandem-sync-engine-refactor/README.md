@@ -1,6 +1,6 @@
 # Split Tandem sync engine
 
-A plan to run Tandem's server on serverless hosts such as Vercel, Netlify, and Lambda, by splitting [[packages/server/src/TandemServer.ts#TandemServer]] into a stateless `TandemBackend` and a long-lived `TandemSyncEngine`. Phase 1 is committed locally (`3ac1548`, not pushed); the rest is not built, and its new names and APIs are proposed.
+A plan to run Tandem's server on serverless hosts such as Vercel, Netlify, and Lambda, by splitting [[packages/server/src/TandemServer.ts#TandemServer]] into a stateless `TandemBackend` and a long-lived `TandemSyncEngine`. Phases 1 to 3 are built; Phase 3 is committed locally and not pushed. Phases 4 and 5 are not built, and their names and APIs are proposed.
 
 ## Problem
 
@@ -12,7 +12,7 @@ flowchart LR
 -   S --> DB[(Database)]
 +   C[Client] -->|push, pull| B[TandemBackend: any instance]
 +   B --> DB[(Database)]
-+   B -->|windows, writes| E[TandemSyncEngine: one per scope]
++   B -->|windows, collections| E[TandemSyncEngine: one per scope]
 +   E -->|poke| C
 ```
 
@@ -22,11 +22,11 @@ Each phase solves one problem that blocks the next. Only these five are needed t
 
 - [Phase 1: Durable client acks](01-phase-1-durable-acks.md) ✅: A retry after a restart applies a mutation twice on SQL storage, and on a stateless backend every request is a restart.
 - [Phase 2: Data-less pokes](02-phase-2-dataless-pokes.md) ✅: Poke payloads depend on revisions numbered by one process, which a stateless backend cannot provide.
-- [Phase 3: Split backend and sync engine](03-phase-3-split.md): Running mutators and holding connections share memory in one class, so they cannot run in different processes.
+- [Phase 3: Split backend and sync engine](03-phase-3-split.md) ✅: Running mutators and holding connections share memory in one class, so they cannot run in different processes.
 - [Phase 4: Stateless backend](04-phase-4-stateless-backend.md): Two instances serving one scope lose updates and can return torn pulls.
 - [Phase 5: Remote sync engine](05-phase-5-remote-engine.md): A serverless function cannot hold event streams, so other users' changes wait for the 60-second fallback pull.
 
-[Tandem's tables](07-tandems-tables.md) ✅ covers how apps install and upgrade the tables these phases add. [Deferred work](06-deferred.md) lists changes that help in some cases, such as exact pokes and Durable Object hibernation, each with the trigger that would justify building it.
+[Tandem's tables](07-tandems-tables.md) ✅ covers how apps install and upgrade the tables these phases add. [Deferred work](06-deferred.md) lists changes that help in some cases, such as Durable Object hibernation, each with the trigger that would justify building it, and the open question of what commits tell the engine.
 
 ```ts [After Phase 5 (proposed)]
 // Backend, in a serverless function
