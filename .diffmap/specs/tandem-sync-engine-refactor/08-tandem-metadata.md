@@ -1,12 +1,12 @@
 # Tandem's metadata
 
-Besides the app's records, Tandem needs a little state of its own to sync correctly: which mutations each client has had applied, which of its own tables a database has, and, depending on open decisions, how backend instances take turns and what each client last pulled. This page lists each piece, where it is stored, and how pushes and pulls use it. [Tandem's tables](07-tandems-tables.md) covers how apps install the tables.
+Besides the app's records, Tandem needs a little state of its own to sync correctly: which mutations each client has had applied, which of its own tables a database has, and what each client last pulled. This page lists each piece, where it is stored, and how pushes and pulls use it. [Tandem's tables](07-tandems-tables.md) covers how apps install the tables.
 
 | Metadata | Stored in | Status | Used by |
 | --- | --- | --- | --- |
 | [Last applied mutation per client](#last-applied-mutation-per-client) | `tandem_clients` | Built ([Phase 1](01-phase-1-durable-acks.md)) | Every push and pull |
 | [Applied Tandem migrations](#applied-tandem-migrations) | `tandem_migrations` | Built ([Phase 1](01-phase-1-durable-acks.md)) | `migrate()`, and error messages after a failed statement |
-| [Who may write now](#who-may-write-now) | `tandem_scopes`, or no table | Open ([Phase 4](04-phase-4-stateless-backend.md)) | Every push and server mutation |
+| [Concurrent writes](#concurrent-writes) | No table: transaction isolation | Planned ([Phase 4](04-phase-4-stateless-backend.md)) | Every push, pull, and server mutation |
 | [What each client last pulled](#what-each-client-last-pulled) | Backend memory; `tandem_client_views` if built | [Deferred](06-deferred.md#persist-views) | Pulls that send only changes |
 | [Not stored in the database](#not-stored-in-the-database) | Engine memory, the client, or nowhere | | |
 
@@ -49,7 +49,7 @@ A refused mutation (failed `authorize`, a mutator that throws, an unknown name) 
      └── client: drop outbox ≤ lastMutationId, replay the rest
 ```
 
-Today the backend reads the acknowledgement and the records in two reads, so a pull during a push can see the row without the writes. [Phase 4](04-phase-4-stateless-backend.md) puts both reads in one snapshot.
+Today the backend reads the acknowledgement and the records in two reads, so a pull during a push could see the row without the writes; only the run queue prevents it. [Phase 4](04-phase-4-stateless-backend.md) puts both reads in one snapshot transaction.
 
 Rows are never deleted. A client that clears its storage starts under a new client ID, so old rows only take space. `updated_at` exists so a later cleanup can remove clients idle for months.
 
@@ -66,21 +66,23 @@ Each migration in [[packages/backend/src/storage/tandemMigrations.ts]] ends by i
 - **`storage.migrate()`** reads the names and runs only the migrations missing from the table.
 - **After a failed statement**, storage reads the names. If any migration this code needs is missing, the error names it (`SQL storage is missing Tandem migrations 0001_clients; ...`). If the read fails too, the original error stands. Healthy requests never read this table.
 
-## Who may write now
+## Concurrent writes
 
-Only one mutator may read and write a given record at a time; otherwise two instances read the same old value and one update is lost. Inside one process the backend's run queue ensures this, and it keeps nothing in the database. [Phase 4](04-phase-4-stateless-backend.md) removes the run queue, and the replacement is still open:
+Only one mutator may change a given record at a time; otherwise two instances read the same old value and one update is lost. Inside one process the backend's run queue ensures this. [Phase 4](04-phase-4-stateless-backend.md) replaces it with no metadata at all: each mutation runs in a transaction at snapshot isolation, the database aborts the second of two transactions that write the same row, and the backend reruns it. Replicache's backends work the same way.
 
-| Option | Metadata stored | How a push uses it |
-| --- | --- | --- |
-| Per-scope row lock | `tandem_scopes`, one row per scope | Lock the scope's row first in each transaction; others wait |
-| One lock for the database | One row, or a Postgres advisory lock | Every mutator waits for the one before it |
-| Serializable transactions | None | The database aborts one of two conflicting transactions; the backend reruns its mutator |
+```callstack [Push across instances]
+ retry on conflict:
+ └── transaction at snapshot isolation
+     ├── last = read tandem_clients[clientId]
+     ├── run the mutator
+     └── write records and tandem_clients[clientId] # the second writer of a row aborts
+```
 
-The same choice covers `tandem_clients`: two retries of one mutation on two instances must not both read the old `last_mutation_id`.
+This also guards `tandem_clients`: two retries of one mutation on two instances both write the client's row, so one aborts and, rerun, skips the mutation.
 
 ## What each client last pulled
 
-A pull with a recognized cookie sends only records that changed since that client's previous pull. To know what changed, the backend keeps, per client, the cookie it handed out and a key and fingerprint for each record the pull returned ([[packages/backend/src/TandemBackend.ts#TandemBackend.readPull]]).
+A pull with a recognized cookie sends only records that changed since that client's previous pull. To know what changed, the backend keeps, per client, the cookie it handed out (Replicache calls this a client view record) and a key and fingerprint for each record the pull returned ([[packages/backend/src/TandemBackend.ts#TandemBackend.readPull]]).
 
 ```callstack [Pull diff from the stored view]
  TandemBackend.readPull({ clientId, cookie, scanWindow })
