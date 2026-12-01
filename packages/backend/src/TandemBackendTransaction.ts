@@ -15,8 +15,8 @@ import {
 } from "@tanishqkancharla/tandem-core/internal"
 import * as errore from "errore"
 import type { AsyncTupleRootTransactionApi } from "tuple-database"
-import { TandemServerError } from "./TandemServerError.js"
-import type { TandemTuple } from "./storage/TandemServerStorage.js"
+import { TandemBackendError } from "./TandemBackendError.js"
+import type { TandemTuple } from "./storage/TandemBackendStorage.js"
 
 type CollectionTupleKey<
 	Schema extends AnySchema,
@@ -63,14 +63,14 @@ function getCollectionTransaction<
 function stageTransactionWrite(
 	operation: "remove" | "set" | "update",
 	write: () => void,
-): TandemServerError | undefined {
+): TandemBackendError | undefined {
 	const result = errore.try(write)
 	return result instanceof Error
-		? new TandemServerError({ operation, cause: result })
+		? new TandemBackendError({ operation, cause: result })
 		: undefined
 }
 
-export class TandemServerTransaction<
+export class TandemBackendTransaction<
 	Schema extends AnySchema,
 	Relations extends AnyRelations<Schema>,
 > {
@@ -92,7 +92,7 @@ export class TandemServerTransaction<
 			records,
 			this.relations,
 			query,
-		).catch((cause) => new TandemServerError({ operation: "query", cause }))
+		).catch((cause) => new TandemBackendError({ operation: "query", cause }))
 		if (result instanceof Error) throw result
 		return result
 	}
@@ -103,7 +103,7 @@ export class TandemServerTransaction<
 		const transaction = getCollectionTransaction(this.tupleDbTx, collection)
 		const result = await transaction
 			.scan()
-			.catch((cause) => new TandemServerError({ operation: "list", cause }))
+			.catch((cause) => new TandemBackendError({ operation: "list", cause }))
 
 		if (result instanceof Error) throw result
 		return result.map(({ value }) => value)
@@ -116,7 +116,7 @@ export class TandemServerTransaction<
 		const transaction = getCollectionTransaction(this.tupleDbTx, collection)
 		const result = await transaction
 			.scan(args)
-			.catch((cause) => new TandemServerError({ operation: "scan", cause }))
+			.catch((cause) => new TandemBackendError({ operation: "scan", cause }))
 
 		if (result instanceof Error) throw result
 		return result.map(({ value }) => value)
@@ -133,7 +133,7 @@ export class TandemServerTransaction<
 		>
 		const result = await transaction
 			.get(key)
-			.catch((cause) => new TandemServerError({ operation: "get", cause }))
+			.catch((cause) => new TandemBackendError({ operation: "get", cause }))
 
 		if (result instanceof Error) throw result
 		return result
@@ -174,7 +174,7 @@ export class TandemServerTransaction<
 		>
 		const existing = await transaction
 			.get(key)
-			.catch((cause) => new TandemServerError({ operation: "update", cause }))
+			.catch((cause) => new TandemBackendError({ operation: "update", cause }))
 		if (existing instanceof Error) throw existing
 		if (existing === undefined) return this
 
@@ -205,7 +205,7 @@ export class TandemServerTransaction<
 	async cancel(): Promise<void> {
 		const result = await this.tupleDbTx
 			.cancel()
-			.catch((cause) => new TandemServerError({ operation: "cancel", cause }))
+			.catch((cause) => new TandemBackendError({ operation: "cancel", cause }))
 		if (result instanceof Error) throw result
 	}
 

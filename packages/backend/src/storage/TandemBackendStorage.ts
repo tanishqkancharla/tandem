@@ -15,7 +15,7 @@ export type TandemTuple<Schema extends AnySchema> =
 	| SchemaToTupleSchema<Schema>
 	| TandemClientTuple
 
-export interface TandemServerStorageApi<Schema extends AnySchema> {
+export interface TandemBackendStorageApi<Schema extends AnySchema> {
 	scan(args?: ScanStorageArgs): Promise<TandemTuple<Schema>[]>
 
 	commit(writes: WriteOps<TandemTuple<Schema>>): Promise<void>

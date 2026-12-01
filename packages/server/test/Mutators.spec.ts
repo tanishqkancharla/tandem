@@ -17,7 +17,7 @@ import { InMemoryTupleStorage } from "tuple-database"
 import { InMemoryTabs } from "@tanishqkancharla/tandem-core/internal"
 import type { ScanStorageArgs, WriteOps } from "tuple-database"
 import { expect, test as baseTest, vi } from "vitest"
-import { TandemServer, type TandemServerPushOptions } from "../src/index.js"
+import { TandemServer, type TandemBackendPushOptions } from "../src/index.js"
 import { TestTandemServerStorage } from "./TandemServerStorage.fixture.js"
 
 type Todo = {
@@ -113,7 +113,7 @@ class TodoBackend {
 	/** Holds a push so tests can inspect the local optimistic value. */
 	pushGate?: Promise<void>
 
-	private pushOptions(): TandemServerPushOptions<string> {
+	private pushOptions(): TandemBackendPushOptions<string> {
 		return { context: this.user, allowOps: this.allowOps }
 	}
 

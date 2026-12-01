@@ -26,7 +26,7 @@ async function syncEndpoint(request: Request) {
 	const server = await workspaceServer(session.workspaceId)
 	if (input.action === "connect") {
 		return createTandemEventStreamResponse({
-			remote: server,
+			engine: server.engine,
 			clientId: input.clientId,
 			signal: request.signal,
 		})

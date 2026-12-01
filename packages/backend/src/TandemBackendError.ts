@@ -1,6 +1,6 @@
 import * as errore from "errore"
 
-export type TandemServerOperation =
+export type TandemBackendOperation =
 	| "after"
 	| "cancel"
 	| "close"
@@ -19,7 +19,7 @@ export type TandemServerOperation =
 	| "subscribe"
 	| "update"
 
-export class TandemServerError extends errore.createTaggedError({
-	name: "TandemServerError",
+export class TandemBackendError extends errore.createTaggedError({
+	name: "TandemBackendError",
 	message: "Tandem server $operation failed",
 }) {}

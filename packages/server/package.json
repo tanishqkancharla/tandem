@@ -6,7 +6,7 @@
 	"types": "./dist/index.d.ts",
 	"source": "./src/index.ts",
 	"author": "Tanishq Kancharla <tanishqkancharla3@gmail.com>",
-	"description": "Typed server database and durable storage APIs for Tandem",
+	"description": "Tandem's backend and sync engine in one process",
 	"license": "MIT",
 	"repository": {
 		"type": "git",
@@ -42,19 +42,21 @@
 		"test:e2e": "vitest run --config ../../vitest.config.js test/e2e"
 	},
 	"dependencies": {
+		"@tanishqkancharla/tandem-backend": "workspace:*",
 		"@tanishqkancharla/tandem-core": "workspace:*",
-		"errore": "^0.14.1",
-		"kysely": "^0.29.8",
-		"tuple-database": "github:tanishqkancharla/tuple-database#ebe6b84edbc1371d0eb611cf5ca28d2f76be38db"
+		"@tanishqkancharla/tandem-sync": "workspace:*"
 	},
 	"devDependencies": {
 		"@electric-sql/pglite": "^0.5.14",
 		"@types/node": "^26.6.4",
 		"@types/pg": "^8.23.1",
+		"errore": "^0.14.1",
 		"eventsource": "^5.1.5",
+		"kysely": "^0.29.8",
 		"miniflare": "^4.20260730.0",
 		"mysql2": "^3.24.6",
 		"pg": "^8.23.1",
+		"tuple-database": "github:tanishqkancharla/tuple-database#ebe6b84edbc1371d0eb611cf5ca28d2f76be38db",
 		"typescript": "^7.0.2",
 		"vitest": "^5.0.3"
 	}

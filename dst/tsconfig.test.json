@@ -4,9 +4,7 @@
 		"noEmit": true,
 		"types": ["node"],
 		"paths": {
-			"@tanishqkancharla/tandem-server/sql": [
-				"../packages/server/src/sql.ts"
-			],
+			"@tanishqkancharla/tandem-server/sql": ["../packages/server/src/sql.ts"],
 			"@tanishqkancharla/tandem-core": ["../packages/core/src/index.ts"],
 			"@tanishqkancharla/tandem-core/internal": [
 				"../packages/core/src/internal.ts"
@@ -14,7 +12,10 @@
 			"@tanishqkancharla/tandem-server": ["../packages/server/src/index.ts"],
 			"@tanishqkancharla/gatekeeper": [
 				"../packages/gatekeeper/src/Gatekeeper.ts"
-			]
+			],
+			"@tanishqkancharla/tandem-sync": ["../packages/sync/src/index.ts"],
+			"@tanishqkancharla/tandem-backend": ["../packages/backend/src/index.ts"],
+			"@tanishqkancharla/tandem-backend/sql": ["../packages/backend/src/sql.ts"]
 		}
 	},
 	"include": ["*.ts"],

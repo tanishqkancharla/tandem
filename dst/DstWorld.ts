@@ -31,7 +31,7 @@ import {
 import {
 	TandemServer,
 	type ServerMutatorHooks,
-	type TandemServerStorageApi,
+	type TandemBackendStorageApi,
 	type TandemTuple,
 } from "@tanishqkancharla/tandem-server"
 import {
@@ -154,11 +154,11 @@ export const dstCollections = [
 
 export type DstInventory = { [C in keyof DstSchema]: DstSchema[C][] }
 
-class DstServerStorage implements TandemServerStorageApi<DstSchema> {
+class DstServerStorage implements TandemBackendStorageApi<DstSchema> {
 	private readonly memory = new InMemoryTupleStorage()
-	private readonly external?: TandemServerStorageApi<DstSchema>
+	private readonly external?: TandemBackendStorageApi<DstSchema>
 
-	constructor(external?: TandemServerStorageApi<DstSchema>) {
+	constructor(external?: TandemBackendStorageApi<DstSchema>) {
 		this.external = external
 	}
 
@@ -636,7 +636,7 @@ export class DstWorld implements AsyncDisposable {
 		clientCount?: number
 		initialSubscriptions?: DstSubscriptionMode
 		tabs?: number
-		serverStorage?: TandemServerStorageApi<DstSchema>
+		serverStorage?: TandemBackendStorageApi<DstSchema>
 	}): Promise<DstWorld> {
 		const clientNames = Array.from(
 			{ length: clientCount },

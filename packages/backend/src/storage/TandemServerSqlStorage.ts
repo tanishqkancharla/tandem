@@ -17,9 +17,9 @@ import type {
 import { getPrefixContainingBounds } from "tuple-database/helpers/sortedTupleArray.js"
 import type {
 	TandemClientTuple,
-	TandemServerStorageApi,
+	TandemBackendStorageApi,
 	TandemTuple,
-} from "./TandemServerStorage.js"
+} from "./TandemBackendStorage.js"
 import {
 	appliedMigrationsQuery,
 	sqlCompiler,
@@ -94,12 +94,12 @@ class TandemSqlSchemaError extends errore.createTaggedError({
  * last applied mutation in tandem_clients within the same commit, so retries
  * stay safe across restarts. Install Tandem's tables with migrate() or
  * tandemMigrations(dialect). The host owns the database connection and must
- * serialize writers through one TandemServer. close() never closes the host's
+ * serialize writers through one TandemBackend. close() never closes the host's
  * database.
  */
 export class TandemServerSqlStorage<
 	Schema extends AnySchema,
-> implements TandemServerStorageApi<Schema> {
+> implements TandemBackendStorageApi<Schema> {
 	private readonly dialect: TandemSqlDialect
 	private readonly compiler: Kysely<unknown>
 	private readonly spaces: TandemSqlSpace[]

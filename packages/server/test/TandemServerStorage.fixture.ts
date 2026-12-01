@@ -1,14 +1,11 @@
 import type { AnySchema } from "@tanishqkancharla/tandem-core"
 import { InMemoryTupleStorage } from "tuple-database"
 import type { ScanStorageArgs, WriteOps } from "tuple-database"
-import type {
-	TandemTuple,
-	TandemServerStorageApi,
-} from "../src/storage/TandemServerStorage.js"
+import type { TandemTuple, TandemBackendStorageApi } from "../src/index.js"
 
 export class TestTandemServerStorage<
 	Schema extends AnySchema,
-> implements TandemServerStorageApi<Schema> {
+> implements TandemBackendStorageApi<Schema> {
 	readonly memory = new InMemoryTupleStorage()
 	closed = false
 	private nextCommitError: Error | undefined

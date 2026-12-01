@@ -46,8 +46,8 @@ Field builders are `t.id()`, `t.string()`, `t.number()`, and `t.boolean()`. Mode
 
 Create one `TandemServer` and add two routes next to the existing ones:
 
-- `POST /api/tandem` with body `{ action: "push" | "pull", args }`. Respond with `await server.push(args)` or `await server.pull(args)`.
-- `GET /api/tandem/events?clientId=...`. Return `createTandemEventStreamResponse({ remote: server, clientId, schema, signal })`.
+- `POST /api/tandem` with body `{ action: "push" | "pull", args }`. Return `handleTandemRequest(server.backend, request)`.
+- `GET /api/tandem/events?clientId=...`. Return `createTandemEventStreamResponse({ engine: server.engine, clientId, signal })`.
 
 `TandemServerJsonFileStorage` is fine for development. It is not meant for production. If the project uses PostgreSQL, MySQL, or Cloudflare D1, tell the user about the experimental SQL adapters in [Choosing storage](https://docs.tandemsync.dev/sql), including their limits; otherwise point them to [Custom storage adapters](https://docs.tandemsync.dev/storage/custom). [Add Tandem to an existing API server](https://docs.tandemsync.dev/existing-api-server) shows the routes in a real backend.
 

@@ -1,6 +1,6 @@
 # Custom storage adapters
 
-Use a custom SQL mapping when your tables differ from Tandem's collection schema. Implement `TandemServerStorageApi` when your backend needs a different storage API.
+Use a custom SQL mapping when your tables differ from Tandem's collection schema. Implement `TandemBackendStorageApi` when your backend needs a different storage API.
 
 ## Custom SQL mappings
 
@@ -53,7 +53,7 @@ The built-in SQL adapter's [limitations](../sql.md#sql-limitations) apply to cus
 
 ## Other storage backends
 
-`TandemServer` accepts a `TandemServerStorageApi<Schema>` with these methods:
+`TandemServer` accepts a `TandemBackendStorageApi<Schema>` with these methods:
 
 | Method                | Contract                                                                                            |
 | --------------------- | --------------------------------------------------------------------------------------------------- |
@@ -62,7 +62,7 @@ The built-in SQL adapter's [limitations](../sql.md#sql-limitations) apply to cus
 | `close()`             | Release resources owned by the adapter.                                                             |
 | `subscribe(onChange)` | Optional: notify after external changes become readable; return a synchronous unsubscribe function. |
 
-The tuple union includes application records and per-client mutation acknowledgements. Persist both if accepted mutations must not run again after a restart. Use the exported `TandemTuple` and `TandemServerStorageApi` types from `@tanishqkancharla/tandem-server` rather than defining a second tuple format.
+The tuple union includes application records and per-client mutation acknowledgements. Persist both if accepted mutations must not run again after a restart. Use the exported `TandemTuple` and `TandemBackendStorageApi` types from `@tanishqkancharla/tandem-server` rather than defining a second tuple format.
 
 Storage notifications ask connected clients to pull; they do not carry records. Notify only after the new values are readable through `scan`, and do not await client pulls inside the callback. Duplicate notifications are allowed.
 

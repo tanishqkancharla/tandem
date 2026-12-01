@@ -26,8 +26,8 @@ const server = new TandemServer({
 })
 
 // Mount these in your HTTP framework, behind your own authentication:
-// POST /api/tandem         -> server.push(args) or server.pull(args)
-// GET  /api/tandem/events  -> createTandemEventStreamResponse({ remote: server, clientId, schema, signal })
+// POST /api/tandem         -> handleTandemRequest(server.backend, request)
+// GET  /api/tandem/events  -> createTandemEventStreamResponse({ engine: server.engine, clientId, signal })
 ```
 
 The JSON file storage suits development. The `@tanishqkancharla/tandem-server/sql` entry holds experimental adapters for existing PostgreSQL, MySQL, and Cloudflare D1 tables.

@@ -59,8 +59,8 @@ test("server-sent pokes start pulls that deliver codec-backed changes", async ()
 	const events = new AbortController()
 	const httpServer = http.createServer(async (request, response) => {
 		const url = new URL(request.url!, "http://localhost")
-		const stream = await createTandemEventStreamResponse({
-			remote: server,
+		const stream = createTandemEventStreamResponse({
+			engine: server.engine,
 			clientId: tag<ClientId>(url.searchParams.get("clientId")!),
 			signal: events.signal,
 		})

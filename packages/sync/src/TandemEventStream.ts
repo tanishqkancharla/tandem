@@ -1,14 +1,9 @@
-import type {
-	AnySchema,
-	ClientId,
-	RemoteApi,
-} from "@tanishqkancharla/tandem-core"
+import type { ClientApi, ClientId } from "@tanishqkancharla/tandem-core"
 import * as errore from "errore"
-import { TandemServerError } from "./TandemServerError.js"
 
-export type TandemEventStreamArgs<Schema extends AnySchema = AnySchema> = {
-	/** Registers the stream for pokes, such as a `TandemServer` or a wrapper around one. */
-	remote: Pick<RemoteApi<Schema>, "connect">
+export type TandemEventStreamArgs = {
+	/** Registers the stream for pokes, such as `server.engine` or a wrapper around one. */
+	engine: { connect(api: ClientApi): () => void }
 	clientId: ClientId
 	/** Aborts when the request ends. Cancelling the response body also closes the stream. */
 	signal?: AbortSignal
@@ -28,14 +23,12 @@ const heartbeatFrame = encoder.encode(": keep-alive\n\n")
  * Sends `ready` after the poke callback is registered and `poke` whenever
  * committed data may have changed. Both have empty data. Clients pull over the normal sync transport in response.
  */
-export async function createTandemEventStreamResponse<
-	Schema extends AnySchema = AnySchema,
->({
-	remote,
+export function createTandemEventStreamResponse({
+	engine,
 	clientId,
 	signal,
 	heartbeatInterval = 15_000,
-}: TandemEventStreamArgs<Schema>): Promise<Response> {
+}: TandemEventStreamArgs): Response {
 	let controller!: ReadableStreamDefaultController<Uint8Array>
 	let closed = false
 	// A reader that falls behind gets one pending poke, not one frame per commit.
@@ -64,17 +57,7 @@ export async function createTandemEventStreamResponse<
 		cancel: () => close(),
 	})
 
-	const connected = await remote
-		.connect({ clientId, poke })
-		.catch((cause) => new TandemServerError({ operation: "connect", cause }))
-	if (connected instanceof Error || typeof connected !== "function") {
-		// The response carries only the message, so keep the cause for the operator.
-		if (connected instanceof Error) console.error(connected)
-		return Response.json(
-			{ error: "unavailable", message: connected.message },
-			{ status: 503 },
-		)
-	}
+	const disconnect = engine.connect({ clientId, poke })
 
 	// Queued frames already keep the connection busy, so a stalled reader skips heartbeats.
 	const heartbeat = setInterval(() => {
@@ -87,9 +70,7 @@ export async function createTandemEventStreamResponse<
 		signal?.removeEventListener("abort", onAbort)
 		// The consumer may have cancelled the body already.
 		errore.try(() => controller.close())
-		void connected().catch((cause: unknown) => {
-			console.error(new TandemServerError({ operation: "disconnect", cause }))
-		})
+		disconnect()
 	}
 	const onAbort = () => close()
 	if (signal?.aborted) close()

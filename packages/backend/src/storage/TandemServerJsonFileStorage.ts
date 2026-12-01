@@ -7,8 +7,8 @@ import { InMemoryTupleStorage } from "tuple-database"
 import type { ScanStorageArgs, WriteOps } from "tuple-database"
 import type {
 	TandemTuple,
-	TandemServerStorageApi,
-} from "./TandemServerStorage.js"
+	TandemBackendStorageApi,
+} from "./TandemBackendStorage.js"
 
 export type TandemServerJsonFileStorageArgs = {
 	filePath: string
@@ -51,7 +51,7 @@ function isNotFoundError(value: unknown): boolean {
 
 export class TandemServerJsonFileStorage<
 	Schema extends AnySchema = AnySchema,
-> implements TandemServerStorageApi<Schema> {
+> implements TandemBackendStorageApi<Schema> {
 	private queue: Promise<void> = Promise.resolve()
 
 	constructor(private readonly args: TandemServerJsonFileStorageArgs) {}

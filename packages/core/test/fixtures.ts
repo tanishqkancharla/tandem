@@ -20,7 +20,7 @@ import {
 import { TandemClientIndexedDbStorage } from "@tanishqkancharla/tandem-core/indexeddb"
 import {
 	TandemServer,
-	type TandemServerStorageApi,
+	type TandemBackendStorageApi,
 	type TandemTuple,
 } from "@tanishqkancharla/tandem-server"
 import asyncHooks from "node:async_hooks"
@@ -35,7 +35,7 @@ import { expect as vitestExpect, test as base, vi } from "vitest"
 
 class TestTandemServerStorage<
 	Schema extends AnySchema,
-> implements TandemServerStorageApi<Schema> {
+> implements TandemBackendStorageApi<Schema> {
 	private readonly memory = new InMemoryTupleStorage()
 
 	scan(args?: ScanStorageArgs): Promise<TandemTuple<Schema>[]> {

@@ -13,11 +13,8 @@ import {
 	type TandemD1Database,
 } from "../src/sql.js"
 import { expectTypeOf } from "vitest"
-import type { TandemServerStorageApi } from "../src/index.js"
-import {
-	TandemServerSqlStorage,
-	type TandemSqlTable,
-} from "../src/storage/TandemServerSqlStorage.js"
+import type { TandemBackendStorageApi } from "../src/index.js"
+import { TandemServerSqlStorage, type TandemSqlTable } from "../src/sql.js"
 
 type Schema = {
 	users: { id: string; name: string }
@@ -45,7 +42,7 @@ const storage = new TandemServerSqlStorage<Schema>({
 	query: async () => [],
 	commit: async () => {},
 })
-expectTypeOf(storage).toMatchTypeOf<TandemServerStorageApi<Schema>>()
+expectTypeOf(storage).toMatchTypeOf<TandemBackendStorageApi<Schema>>()
 
 const schema = defineSchema({
 	tasks: collection({ id: t.id(), text: t.string(), done: t.boolean() }),

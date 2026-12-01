@@ -6,12 +6,23 @@
 		"declarationMap": false,
 		"types": ["node"],
 		"paths": {
-			"@tanishqkancharla/tandem-core": ["../../../../packages/core/src/index.ts"],
+			"@tanishqkancharla/tandem-core": [
+				"../../../../packages/core/src/index.ts"
+			],
 			"@tanishqkancharla/tandem-core/internal": [
 				"../../../../packages/core/src/internal.ts"
 			],
 			"@tanishqkancharla/tandem-server": [
 				"../../../../packages/server/src/index.ts"
+			],
+			"@tanishqkancharla/tandem-sync": [
+				"../../../../packages/sync/src/index.ts"
+			],
+			"@tanishqkancharla/tandem-backend": [
+				"../../../../packages/backend/src/index.ts"
+			],
+			"@tanishqkancharla/tandem-backend/sql": [
+				"../../../../packages/backend/src/sql.ts"
 			]
 		}
 	},

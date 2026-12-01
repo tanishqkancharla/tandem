@@ -172,7 +172,7 @@ The package also exports `useTandemClient` for direct client access and `useEnti
 
 ## 5. Add a server
 
-Run a `TandemServer` and expose its `push` and `pull` methods over HTTP.
+Run a `TandemServer` and expose its backend and sync engine over HTTP.
 
 This example omits authentication and access checks. Before exposing it to users, follow [Permissions](permissions.md) for pushes, pulls, and the event route. The [schema compatibility guide](migrations.md) covers changes to persisted data and older clients.
 
@@ -193,9 +193,16 @@ const server = new TandemServer({
 })
 
 // In your HTTP framework:
-// POST /api/tandem { action: "push", args } -> respond with await server.push(args)
-// POST /api/tandem { action: "pull", args } -> respond with await server.pull(args)
-// GET /api/tandem/events?clientId=... -> return the response below
+// POST /api/tandem { action: "push" | "pull", args } -> the response below
+// GET /api/tandem/events?clientId=... -> the event stream below
+```
+
+`handleTandemRequest` reads the `{ action, args }` body, decodes push mutations with the schema's [collection codecs](server.md#collection-codecs), and returns a `Response`:
+
+```ts
+import { handleTandemRequest } from "@tanishqkancharla/tandem-server"
+
+const sync = (request: Request) => handleTandemRequest(server.backend, request)
 ```
 
 The events route streams pull hints to the browser as server-sent events. It returns a standard `Response`, so fetch-style frameworks such as Hono can return it directly:
@@ -208,7 +215,7 @@ function events(request: Request) {
 	const clientId = new URL(request.url).searchParams.get("clientId")
 	if (!clientId) return new Response("Missing clientId", { status: 400 })
 	return createTandemEventStreamResponse({
-		remote: server,
+		engine: server.engine,
 		clientId: tag<ClientId>(clientId),
 		signal: request.signal,
 	})

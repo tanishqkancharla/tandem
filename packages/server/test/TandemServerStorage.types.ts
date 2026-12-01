@@ -5,7 +5,7 @@ import {
 } from "@tanishqkancharla/tandem-core"
 import { expectTypeOf } from "vitest"
 import { TandemServer, TandemServerJsonFileStorage } from "../src/index.js"
-import type { TandemTuple, TandemServerStorageApi } from "../src/index.js"
+import type { TandemTuple, TandemBackendStorageApi } from "../src/index.js"
 
 type User = { id: string; name: string }
 type Thread = { id: number; ownerId: string; title: string }
@@ -23,7 +23,7 @@ const relations = defineRelations(schema, ({ one }) => ({
 	},
 }))
 
-declare const storage: TandemServerStorageApi<AppSchema>
+declare const storage: TandemBackendStorageApi<AppSchema>
 expectTypeOf(storage.scan()).toEqualTypeOf<Promise<TandemTuple<AppSchema>[]>>()
 expectTypeOf(storage.close()).toEqualTypeOf<Promise<void>>()
 
@@ -67,10 +67,10 @@ void storage.commit({
 })
 
 type OtherSchema = { users: { id: string; email: string } }
-declare const otherSchemaStorage: TandemServerStorageApi<OtherSchema>
+declare const otherSchemaStorage: TandemBackendStorageApi<OtherSchema>
 
 // @ts-expect-error Storage tuples must match the server schema.
-const schemaMismatch: TandemServerStorageApi<AppSchema> = otherSchemaStorage
+const schemaMismatch: TandemBackendStorageApi<AppSchema> = otherSchemaStorage
 void schemaMismatch
 
 // @ts-expect-error TandemServer rejects storage for a different schema.
@@ -82,5 +82,7 @@ new TandemServer({ schema, relations: {}, storage })
 const jsonFileStorage = new TandemServerJsonFileStorage<AppSchema>({
 	filePath: "tandem.json",
 })
-expectTypeOf(jsonFileStorage).toMatchTypeOf<TandemServerStorageApi<AppSchema>>()
+expectTypeOf(jsonFileStorage).toMatchTypeOf<
+	TandemBackendStorageApi<AppSchema>
+>()
 new TandemServer({ schema, relations, storage: jsonFileStorage })

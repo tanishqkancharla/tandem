@@ -2,7 +2,7 @@
 	"extends": "../../tsconfig.json",
 	"compilerOptions": {
 		"outDir": "./dist",
-		"rootDir": ".",
+		"rootDir": "../..",
 		"types": ["node"],
 		"noEmit": true,
 		"composite": false,
@@ -11,13 +11,23 @@
 		"paths": {
 			"@tanishqkancharla/tandem-core": ["../core/src/index.ts"],
 			"@tanishqkancharla/tandem-core/internal": ["../core/src/internal.ts"],
-			"@tanishqkancharla/tandem-server": ["./src/index.ts"]
+			"@tanishqkancharla/tandem-sync": ["../sync/src/index.ts"],
+			"@tanishqkancharla/tandem-backend": ["../backend/src/index.ts"],
+			"@tanishqkancharla/tandem-backend/sql": ["../backend/src/sql.ts"],
+			"@tanishqkancharla/tandem-server": ["../server/src/index.ts"],
+			"@tanishqkancharla/tandem-server/sql": ["../server/src/sql.ts"]
 		}
 	},
 	"include": ["src/**/*.ts", "test/**/*.ts"],
 	"references": [
 		{
 			"path": "../core"
+		},
+		{
+			"path": "../sync"
+		},
+		{
+			"path": "../backend"
 		}
 	]
 }

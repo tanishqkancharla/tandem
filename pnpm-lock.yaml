@@ -206,7 +206,7 @@ importers:
     dependencies:
       '@holocron.so/vite':
         specifier: 0.38.0
-        version: 0.38.0(patch_hash=7c1df116fd3e533fe9ead81958e10dd136ce2e9ac70ac3825cb9d80e4fe27c9a)(@types/node@26.6.4)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(hono@4.13.13)(supports-color@8.1.1)(use-sync-external-store@1.7.0(react@19.3.0))(vite@8.3.5(@types/node@26.6.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261019.1)(wrangler@4.152.0(@types/node@26.6.4))
+        version: 0.38.0(patch_hash=7c1df116fd3e533fe9ead81958e10dd136ce2e9ac70ac3825cb9d80e4fe27c9a)(@types/node@26.6.4)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(hono@4.13.13)(supports-color@8.1.1)(use-sync-external-store@1.7.0(react@19.3.0))(vite@8.3.5(@types/node@26.6.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261019.1)(wrangler@4.156.2(@cloudflare/workers-types@5.20261102.1)(@types/node@26.6.4))
       react:
         specifier: ^19.3.0
         version: 19.3.0
@@ -410,6 +410,34 @@ importers:
         specifier: ^7.0.2
         version: 7.0.2
 
+  packages/backend:
+    dependencies:
+      '@tanishqkancharla/tandem-core':
+        specifier: workspace:*
+        version: link:../core
+      '@tanishqkancharla/tandem-sync':
+        specifier: workspace:*
+        version: link:../sync
+      errore:
+        specifier: ^0.14.1
+        version: 0.14.1
+      kysely:
+        specifier: ^0.29.8
+        version: 0.29.8
+      tuple-database:
+        specifier: github:tanishqkancharla/tuple-database#ebe6b84edbc1371d0eb611cf5ca28d2f76be38db
+        version: https://codeload.github.com/tanishqkancharla/tuple-database/tar.gz/ebe6b84edbc1371d0eb611cf5ca28d2f76be38db(react@19.3.0)
+    devDependencies:
+      '@types/node':
+        specifier: ^26.6.4
+        version: 26.6.6
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: ^5.0.3
+        version: 5.1.0(@types/node@26.6.6)(jsdom@30.1.2)(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(tsx@4.23.15)(yaml@2.9.1))
+
   packages/core:
     dependencies:
       '@types/lodash-es':
@@ -502,18 +530,15 @@ importers:
 
   packages/server:
     dependencies:
+      '@tanishqkancharla/tandem-backend':
+        specifier: workspace:*
+        version: link:../backend
       '@tanishqkancharla/tandem-core':
         specifier: workspace:*
         version: link:../core
-      errore:
-        specifier: ^0.14.1
-        version: 0.14.1
-      kysely:
-        specifier: ^0.29.8
-        version: 0.29.8
-      tuple-database:
-        specifier: github:tanishqkancharla/tuple-database#ebe6b84edbc1371d0eb611cf5ca28d2f76be38db
-        version: https://codeload.github.com/tanishqkancharla/tuple-database/tar.gz/ebe6b84edbc1371d0eb611cf5ca28d2f76be38db(react@19.3.0)
+      '@tanishqkancharla/tandem-sync':
+        specifier: workspace:*
+        version: link:../sync
     devDependencies:
       '@electric-sql/pglite':
         specifier: ^0.5.14
@@ -524,9 +549,15 @@ importers:
       '@types/pg':
         specifier: ^8.23.1
         version: 8.23.1
+      errore:
+        specifier: ^0.14.1
+        version: 0.14.1
       eventsource:
         specifier: ^5.1.5
         version: 5.1.5
+      kysely:
+        specifier: ^0.29.8
+        version: 0.29.8
       miniflare:
         specifier: ^4.20260730.0
         version: 4.20260730.0
@@ -536,12 +567,34 @@ importers:
       pg:
         specifier: ^8.23.1
         version: 8.23.1
+      tuple-database:
+        specifier: github:tanishqkancharla/tuple-database#ebe6b84edbc1371d0eb611cf5ca28d2f76be38db
+        version: https://codeload.github.com/tanishqkancharla/tuple-database/tar.gz/ebe6b84edbc1371d0eb611cf5ca28d2f76be38db(react@19.3.0)
       typescript:
         specifier: ^7.0.2
         version: 7.0.2
       vitest:
         specifier: ^5.0.3
         version: 5.0.3(@types/node@26.6.4)(jsdom@30.1.2)(vite@8.3.5(@types/node@26.6.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(tsx@4.23.15)(yaml@2.9.1))
+
+  packages/sync:
+    dependencies:
+      '@tanishqkancharla/tandem-core':
+        specifier: workspace:*
+        version: link:../core
+      errore:
+        specifier: ^0.14.1
+        version: 0.14.1
+    devDependencies:
+      '@types/node':
+        specifier: ^26.6.4
+        version: 26.6.6
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: ^5.0.3
+        version: 5.1.0(@types/node@26.6.6)(jsdom@30.1.2)(vite@8.3.5(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(tsx@4.23.15)(yaml@2.9.1))
 
   tools/dst-video:
     devDependencies:
@@ -6985,16 +7038,6 @@ packages:
     peerDependencies:
       react: '>=16.8.0'
 
-  wrangler@4.152.0:
-    resolution: {integrity: sha512-lmXTF1sCDEqBaEMpreGczvg/x3AIh1d/qxc4BN7utQ4jEDwdA4YG0L6kr3ev0TtVLHRb6QLySNAOAunwn+dHeA==}
-    engines: {node: '>=22.0.0'}
-    hasBin: true
-    peerDependencies:
-      '@cloudflare/workers-types': ^5.20261019.1
-    peerDependenciesMeta:
-      '@cloudflare/workers-types':
-        optional: true
-
   wrangler@4.156.2:
     resolution: {integrity: sha512-3RKI10rRqDHlqLFeCgCOmuPzoXw8npyGZbixYB5Vj5RW9jWPoSrupo8CzxCSkw1nVdvpzlFaRrHFjh4+AMt8Cw==}
     engines: {node: '>=22.0.0'}
@@ -7286,13 +7329,13 @@ snapshots:
     optionalDependencies:
       workerd: 1.20261102.1
 
-  '@cloudflare/vite-plugin@1.65.0(@types/node@26.6.4)(vite@8.3.5(@types/node@26.6.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261019.1)(wrangler@4.152.0(@types/node@26.6.4))':
+  '@cloudflare/vite-plugin@1.65.0(@types/node@26.6.4)(vite@8.3.5(@types/node@26.6.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261019.1)(wrangler@4.156.2(@cloudflare/workers-types@5.20261102.1)(@types/node@26.6.4))':
     dependencies:
       '@cloudflare/unenv-preset': 2.16.2(unenv@2.0.0-rc.24)(workerd@1.20261019.1)
       miniflare: 5.20261019.2-beta(@types/node@26.6.4)
       unenv: 2.0.0-rc.24
       vite: 8.3.5(@types/node@26.6.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(tsx@4.23.15)(yaml@2.9.1)
-      wrangler: 4.152.0(@types/node@26.6.4)
+      wrangler: 4.156.2(@cloudflare/workers-types@5.20261102.1)(@types/node@26.6.4)
       ws: 8.22.0
     transitivePeerDependencies:
       - '@types/node'
@@ -7697,9 +7740,9 @@ snapshots:
       - supports-color
       - vite
 
-  '@holocron.so/vite@0.38.0(patch_hash=7c1df116fd3e533fe9ead81958e10dd136ce2e9ac70ac3825cb9d80e4fe27c9a)(@types/node@26.6.4)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(hono@4.13.13)(supports-color@8.1.1)(use-sync-external-store@1.7.0(react@19.3.0))(vite@8.3.5(@types/node@26.6.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261019.1)(wrangler@4.152.0(@types/node@26.6.4))':
+  '@holocron.so/vite@0.38.0(patch_hash=7c1df116fd3e533fe9ead81958e10dd136ce2e9ac70ac3825cb9d80e4fe27c9a)(@types/node@26.6.4)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(hono@4.13.13)(supports-color@8.1.1)(use-sync-external-store@1.7.0(react@19.3.0))(vite@8.3.5(@types/node@26.6.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261019.1)(wrangler@4.156.2(@cloudflare/workers-types@5.20261102.1)(@types/node@26.6.4))':
     dependencies:
-      '@cloudflare/vite-plugin': 1.65.0(@types/node@26.6.4)(vite@8.3.5(@types/node@26.6.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261019.1)(wrangler@4.152.0(@types/node@26.6.4))
+      '@cloudflare/vite-plugin': 1.65.0(@types/node@26.6.4)(vite@8.3.5(@types/node@26.6.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(tsx@4.23.15)(yaml@2.9.1))(workerd@1.20261019.1)(wrangler@4.156.2(@cloudflare/workers-types@5.20261102.1)(@types/node@26.6.4))
       '@fontsource-variable/inter': 5.3.0
       '@fontsource-variable/jetbrains-mono': 5.3.0
       '@holocron.so/cli': 0.22.7(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(@types/react@19.3.0)(hono@4.13.13)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(supports-color@8.1.1)(vite@8.3.5(@types/node@26.6.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(tsx@4.23.15)(yaml@2.9.1))
@@ -12145,6 +12188,19 @@ snapshots:
       - bufferutil
       - utf-8-validate
 
+  miniflare@5.20261102.0-beta(@types/node@26.6.4):
+    dependencies:
+      '@cspotcode/source-map-support': 0.8.1
+      sharp: 0.35.5(@types/node@26.6.4)
+      undici: 7.30.1
+      workerd: 1.20261102.1
+      ws: 8.21.0
+      youch: 4.1.0-beta.10
+    transitivePeerDependencies:
+      - '@types/node'
+      - bufferutil
+      - utf-8-validate
+
   miniflare@5.20261102.0-beta(@types/node@26.6.6):
     dependencies:
       '@cspotcode/source-map-support': 0.8.1
@@ -13846,17 +13902,19 @@ snapshots:
       regexparam: 3.0.0
       use-sync-external-store: 1.7.0(react@19.3.0)
 
-  wrangler@4.152.0(@types/node@26.6.4):
+  wrangler@4.156.2(@cloudflare/workers-types@5.20261102.1)(@types/node@26.6.4):
     dependencies:
       '@cloudflare/kv-asset-handler': 0.5.0
-      '@cloudflare/unenv-preset': 2.16.2(unenv@2.0.0-rc.24)(workerd@1.20261019.1)
+      '@cloudflare/unenv-preset': 2.16.2(unenv@2.0.0-rc.24)(workerd@1.20261102.1)
+      '@cspotcode/source-map-support': 0.8.1
       blake3-wasm: 2.1.5
       esbuild: 0.28.2
-      miniflare: 5.20261019.2-beta(@types/node@26.6.4)
+      miniflare: 5.20261102.0-beta(@types/node@26.6.4)
       path-to-regexp: 6.3.0
       unenv: 2.0.0-rc.24
-      workerd: 1.20261019.1
+      workerd: 1.20261102.1
     optionalDependencies:
+      '@cloudflare/workers-types': 5.20261102.1
       fsevents: 2.3.3
     transitivePeerDependencies:
       - '@types/node'

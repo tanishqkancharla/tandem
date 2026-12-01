@@ -1,16 +1,8 @@
-import {
-	schema,
-	type TodoRemoteRequest,
-	type TodoSchema,
-} from "@tandem/example-todo-shared"
-import {
-	matchBy,
-	MutationApi,
-	tag,
-	type ClientId,
-} from "@tanishqkancharla/tandem-core"
+import { schema, type TodoSchema } from "@tandem/example-todo-shared"
+import { tag, type ClientId } from "@tanishqkancharla/tandem-core"
 import {
 	createTandemEventStreamResponse,
+	handleTandemRequest,
 	TandemServer,
 	TandemServerJsonFileStorage,
 } from "@tanishqkancharla/tandem-server"
@@ -22,62 +14,7 @@ class TodoHonoError extends errore.createTaggedError({
 	message: "Todo HTTP server failed to $operation",
 }) {}
 
-const mutationCodec = MutationApi.codec(schema)
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value)
-}
-
-function isTodoRemoteRequest(value: unknown): value is TodoRemoteRequest {
-	return (
-		isRecord(value) &&
-		(value.action === "pull" || value.action === "push") &&
-		isRecord(value.args)
-	)
-}
-
-function validateRequest(value: unknown) {
-	if (!isTodoRemoteRequest(value))
-		return new TodoHonoError({ operation: "validate request" })
-	if (value.action === "pull") return value
-	return errore.try({
-		try: () => ({
-			...value,
-			args: {
-				...value.args,
-				mutations: value.args.mutations.map((mutation) =>
-					mutationCodec.decode(mutation),
-				),
-			},
-		}),
-		catch: (cause) => new TodoHonoError({ operation: "decode request", cause }),
-	})
-}
-
 type TodoServer = TandemServer<TodoSchema, {}>
-
-function executeRequest({
-	server,
-	request,
-}: {
-	server: TodoServer
-	request: TodoRemoteRequest
-}) {
-	return matchBy(request, "action", {
-		push: ({ args }) =>
-			server
-				.push(args)
-				.catch(
-					(cause) => new TodoHonoError({ operation: "push mutation", cause }),
-				),
-		pull: ({ args }) =>
-			server
-				.pull(args)
-				.catch(
-					(cause) => new TodoHonoError({ operation: "pull changes", cause }),
-				),
-	})
-}
 
 async function seedIfEmpty(server: TodoServer) {
 	const todos = await server
@@ -130,7 +67,7 @@ export async function createTodoApp({ filePath }: { filePath: string }) {
 	const eventStreams = new AbortController()
 	const app = new Hono()
 	app.get("/health", (context) => context.json({ status: "ok" }))
-	app.get("/api/tandem/events", async (context) => {
+	app.get("/api/tandem/events", (context) => {
 		const clientId = context.req.query("clientId")
 		if (!clientId) {
 			return context.json(
@@ -138,41 +75,15 @@ export async function createTodoApp({ filePath }: { filePath: string }) {
 				400,
 			)
 		}
-		return await createTandemEventStreamResponse({
-			remote: server,
+		return createTandemEventStreamResponse({
+			engine: server.engine,
 			clientId: tag<ClientId>(clientId),
 			signal: AbortSignal.any([context.req.raw.signal, eventStreams.signal]),
 		})
 	})
-	app.post("/api/tandem", async (context) => {
-		const json = await context.req
-			.json<unknown>()
-			.catch(
-				(cause) => new TodoHonoError({ operation: "parse request", cause }),
-			)
-		if (json instanceof Error) {
-			return context.json(
-				{ error: "invalid-request", message: "Invalid Tandem request" },
-				400,
-			)
-		}
-
-		const request = validateRequest(json)
-		if (request instanceof Error) {
-			return context.json(
-				{ error: "invalid-request", message: "Invalid Tandem request" },
-				400,
-			)
-		}
-
-		const result = await executeRequest({ server, request })
-		if (result instanceof Error) {
-			console.error(result)
-			return context.json({ error: "Tandem request failed" }, 500)
-		}
-
-		return context.json(result)
-	})
+	app.post("/api/tandem", (context) =>
+		handleTandemRequest(server.backend, context.req.raw),
+	)
 
 	return {
 		app,

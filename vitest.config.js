@@ -10,6 +10,18 @@ export default defineConfig({
 				"./packages/server/src/sql.ts",
 				import.meta.url,
 			).pathname,
+			"@tanishqkancharla/tandem-backend/sql": new URL(
+				"./packages/backend/src/sql.ts",
+				import.meta.url,
+			).pathname,
+			"@tanishqkancharla/tandem-backend": new URL(
+				"./packages/backend/src/index.ts",
+				import.meta.url,
+			).pathname,
+			"@tanishqkancharla/tandem-sync": new URL(
+				"./packages/sync/src/index.ts",
+				import.meta.url,
+			).pathname,
 			"@tanishqkancharla/tandem-core/internal": new URL(
 				"./packages/core/src/internal.ts",
 				import.meta.url,

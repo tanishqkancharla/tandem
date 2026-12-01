@@ -24,6 +24,20 @@ const server = new TandemServer({
 
 Call `server.close()` on shutdown to close storage.
 
+A `TandemServer` is two pieces in one process. `server.backend`, a `TandemBackend` from `@tanishqkancharla/tandem-backend`, runs mutators, pulls, and queries against storage. `server.engine`, a `TandemSyncEngine` from `@tanishqkancharla/tandem-sync`, holds client connections and decides whom to poke. The backend tells the engine each pull's window and the collections each commit wrote; the engine needs no storage. `@tanishqkancharla/tandem-server` re-exports both packages, and the server's own methods call the backend, except `connect`, which calls the engine.
+
+To run the pieces yourself, build the engine first, give it to the backend, and free the backend's per-client memory when a client's last connection closes:
+
+```ts
+const engine = new TandemSyncEngine({
+	relations,
+	onDisconnect: (clientId) => backend.forget(clientId),
+})
+const backend = new TandemBackend({ schema, relations, storage, engine })
+// The backend calls engine.setWindow(clientId, window) after each pull, and
+// engine.commit(collections, pusher) after each commit, with pusher undefined for server code.
+```
+
 Register shared mutators once in the constructor with `mutators`; optional `hooks` add server-only authorization and post-commit work. `server.mutate.name(args)` retains each registered mutation's argument type. Pass authenticated request context to `server.push(request, { context })`; the server calls the hooks factory with it for each named call in that push. See [Mutations](mutations.md) for definitions, hooks, and completion behavior.
 
 See [Permissions](permissions.md) before exposing sync to users. Mutation hooks authorize named writes; your application must also enforce read access and authorize live connections.
@@ -42,9 +56,9 @@ After every commit that writes data, the server pokes each connected client whos
 
 A poke carries no data, so streamed text, such as an [agent reply](agent-chat.md), reaches viewers through the pulls its commits' pokes start. Pokes that reach a client while its pull runs share one follow-up pull, so a reply streamed token by token costs each viewer at most one pull per round trip, and each pull resends the whole record.
 
-Each pull reads the whole window from storage, but the patch carries only what the client lacks. The server remembers, per client, the records its latest pull put in the view and a SHA-256 fingerprint of each one's contents. A pull that returns that pull's cookie gets the records that are new to the view or whose contents changed, and removals for records no query still covers; a pull with nothing new returns an empty patch with its acknowledgement. A pull without a recognized cookie, such as the first one, a retry after a lost response, or any pull after a server restart, gets every record with `reset`. The memory cost is one key and one 64-character fingerprint per record per client; the server keeps no record contents. The server frees this memory when a client's last connection closes, so a client that pulls without ever connecting keeps it until the server restarts. Writes made directly in storage show up in the next pull, because it reads and fingerprints every record again. Values without a canonical form, such as class instances other than `Date`, `Map`, `Set`, and `Uint8Array`, are resent on every pull.
+Each pull reads the whole window from storage, but the patch carries only what the client lacks. The server remembers, per client, the records its latest pull put in the view and a SHA-256 fingerprint of each one's contents. A pull that returns that pull's cookie gets the records that are new to the view or whose contents changed, and removals for records no query still covers; a pull with nothing new returns an empty patch with its acknowledgement. A pull without a recognized cookie, such as the first one, a retry after a lost response, or any pull after a server restart, gets every record with `reset`. The memory cost is one key and one 64-character fingerprint per record per client; the server keeps no record contents. `TandemServer` frees this memory when a client's last connection closes, through `backend.forget`, so a client that pulls without ever connecting keeps it until the server restarts. Writes made directly in storage show up in the next pull, because it reads and fingerprints every record again. Values without a canonical form, such as class instances other than `Date`, `Map`, `Set`, and `Uint8Array`, are resent on every pull.
 
-`createTandemEventStreamResponse` serves those pokes to browsers as server-sent events, and `connectTandemEventSource` from `@tanishqkancharla/tandem-core` turns them back into `poke` calls. A poke event has empty data, and a stream whose reader falls behind keeps one pending poke. The stream sends `ready` after it registers, so the client pulls once per connection and catches writes it missed while disconnected. It also sends a keep-alive comment every 15 seconds and closes when the request aborts or the body is cancelled. Open streams keep an HTTP server from closing, so combine the request signal with a shutdown signal, as [`examples/todo`](https://github.com/tanishqkancharla/tandem/blob/main/examples/todo/apps/server/src/app.ts) does. The [Quickstart](quickstart.md#5-add-a-server) shows both sides.
+`createTandemEventStreamResponse({ engine: server.engine, clientId, signal })` serves those pokes to browsers as server-sent events, and `connectTandemEventSource` from `@tanishqkancharla/tandem-core` turns them back into `poke` calls. A poke event has empty data, and a stream whose reader falls behind keeps one pending poke. The stream sends `ready` after it registers, so the client pulls once per connection and catches writes it missed while disconnected. It also sends a keep-alive comment every 15 seconds and closes when the request aborts or the body is cancelled. Open streams keep an HTTP server from closing, so combine the request signal with a shutdown signal, as [`examples/todo`](https://github.com/tanishqkancharla/tandem/blob/main/examples/todo/apps/server/src/app.ts) does. The [Quickstart](quickstart.md#5-add-a-server) shows both sides.
 
 ## Collection codecs
 
@@ -177,10 +191,10 @@ Client transactions support the same `scan` call.
 
 ## Storage
 
-Storage adapters implement `TandemServerStorageApi`:
+Storage adapters implement `TandemBackendStorageApi`:
 
 ```ts
-interface TandemServerStorageApi<Schema> {
+interface TandemBackendStorageApi<Schema> {
 	scan(args?: ScanStorageArgs): Promise<TandemTuple<Schema>[]>
 	commit(writes: WriteOps<TandemTuple<Schema>>): Promise<void>
 	close(): Promise<void>

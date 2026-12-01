@@ -126,6 +126,33 @@ test("a commit pokes each viewer whose queries read a collection it changed", as
 	expect(threadOne).toEqual([1])
 })
 
+test("a commit that shifts an offset window pokes the viewer, without naming unseen records", async ({
+	viewer,
+	commit,
+}) => {
+	await commit((tx) => {
+		tx.set("messages", message("m1", { createdAt: 1 }))
+		tx.set("messages", message("m2", { createdAt: 2 }))
+		tx.set("messages", message("m3", { createdAt: 3 }))
+	})
+	const pokes = await viewer("paged", [
+		{
+			collection: "messages",
+			order: [["createdAt", "asc"]],
+			offset: 1,
+			limit: 1,
+		},
+	])
+
+	// Removing a record before the page moves m3 into view.
+	await commit((tx) => tx.remove("messages", "m1"))
+	expect(pokes).toEqual([1])
+
+	// So does inserting one before it.
+	await commit((tx) => tx.set("messages", message("m0", { createdAt: 0 })))
+	expect(pokes).toEqual([1, 2])
+})
+
 test("an ordinary commit runs no viewer's query", async () => {
 	const reads = { scans: 0 }
 	class CountingStorage extends TestTandemServerStorage<ChatSchema> {
@@ -168,106 +195,7 @@ test("an ordinary commit runs no viewer's query", async () => {
 	expect(alone).toBeLessThanOrEqual(2)
 })
 
-test("only the pusher hears a push outside every viewer's collections", async ({
-	server,
-	viewer,
-}) => {
-	const pusherPokes = await viewer("pusher", [{ collection: "threads" }])
-	const otherPokes = await viewer("other", [{ collection: "threads" }])
-
-	// The pusher still gets a poke, so its pull acknowledges the mutation.
-	await server.push({
-		clientId: tag<ClientId>("pusher"),
-		mutations: [
-			{
-				id: tag<MutationId>(1),
-				ops: [
-					{
-						type: "set",
-						collection: "messages",
-						value: message("elsewhere", { threadId: "thread-2" }),
-					},
-				],
-			},
-		],
-	})
-	expect(pusherPokes).toEqual([1])
-	expect(otherPokes).toEqual([])
-})
-
-test("a commit that shifts an offset window pokes the viewer, without naming unseen records", async ({
-	viewer,
-	commit,
-}) => {
-	await commit((tx) => {
-		tx.set("messages", message("m1", { createdAt: 1 }))
-		tx.set("messages", message("m2", { createdAt: 2 }))
-		tx.set("messages", message("m3", { createdAt: 3 }))
-	})
-	const pokes = await viewer("paged", [
-		{
-			collection: "messages",
-			order: [["createdAt", "asc"]],
-			offset: 1,
-			limit: 1,
-		},
-	])
-
-	// Removing a record before the page moves m3 into view.
-	await commit((tx) => tx.remove("messages", "m1"))
-	expect(pokes).toEqual([1])
-
-	// So does inserting one before it.
-	await commit((tx) => tx.set("messages", message("m0", { createdAt: 0 })))
-	expect(pokes).toEqual([1, 2])
-})
-
-test("the server keeps the collections a pull read, even if the caller changes its array later", async ({
-	server,
-	commit,
-}) => {
-	const clientId = tag<ClientId>("in-process")
-	const pokes: number[] = []
-	await server.connect({
-		clientId,
-		poke: () => {
-			pokes.push(pokes.length + 1)
-			return Promise.resolve()
-		},
-	})
-	const scanWindow: ScanWindow<ChatSchema> = [
-		{ collection: "messages", where: [["threadId", "=", "thread-1"]] },
-	]
-	await server.pull({ clientId, scanWindow })
-
-	// A transport refused the pull for threads, so the server never read it.
-	scanWindow.push({ collection: "threads" })
-	await commit((tx) => tx.set("threads", { id: "secret", title: "Secret" }))
-
-	expect(pokes).toEqual([])
-})
-
-test("closing a client's last connection forgets its view, so a reconnect hears every commit until it pulls", async ({
-	server,
-	commit,
-}) => {
-	const clientId = tag<ClientId>("revoked")
-	const pokes: number[] = []
-	const poke = () => {
-		pokes.push(pokes.length + 1)
-		return Promise.resolve()
-	}
-	const disconnect = await server.connect({ clientId, poke })
-	await server.pull({ clientId, scanWindow: [{ collection: "messages" }] })
-	await disconnect()
-
-	await server.connect({ clientId, poke })
-	await commit((tx) => tx.set("messages", message("after-close")))
-
-	expect(pokes).toEqual([1])
-})
-
-test("a pull that runs after the last connection closed records no view", async ({
+test("a pull queued behind a commit when the last connection closes records no window", async ({
 	server,
 	commit,
 }) => {
@@ -292,4 +220,78 @@ test("a pull that runs after the last connection closed records no view", async 
 	await server.connect({ clientId, poke })
 	await commit((tx) => tx.set("messages", message("after-close")))
 	expect(pokes).toEqual([1])
+})
+
+test("the backend tells the engine each pull's window and each push's pusher", async ({
+	server,
+	viewer,
+}) => {
+	const pusherPokes = await viewer("pusher", [{ collection: "threads" }])
+	const otherPokes = await viewer("other", [{ collection: "threads" }])
+
+	// The windows read only threads, so a message reaches only the pusher.
+	await server.push({
+		clientId: tag<ClientId>("pusher"),
+		mutations: [
+			{
+				id: tag<MutationId>(1),
+				ops: [{ type: "set", collection: "messages", value: message("m1") }],
+			},
+		],
+	})
+
+	expect(pusherPokes).toEqual([1])
+	expect(otherPokes).toEqual([])
+
+	// A refused mutation writes only its acknowledgement; the pusher still hears.
+	await server.push({
+		clientId: tag<ClientId>("pusher"),
+		mutations: [
+			{
+				id: tag<MutationId>(2),
+				ops: [],
+				mutator: { name: "missing", args: {} },
+			},
+		],
+	})
+
+	expect(pusherPokes).toEqual([1, 2])
+	expect(otherPokes).toEqual([])
+})
+
+test("a client's pull after its last connection closed sends every record again", async ({
+	server,
+	commit,
+}) => {
+	await commit((tx) => tx.set("messages", message("m1")))
+	const clientId = tag<ClientId>("returning")
+	const scanWindow: ScanWindow<ChatSchema> = [{ collection: "messages" }]
+	const disconnect = await server.connect({
+		clientId,
+		poke: () => Promise.resolve(),
+	})
+	const first = await server.pull({ clientId, scanWindow })
+	assert(!("error" in first))
+	const unchanged = await server.pull({
+		clientId,
+		cookie: first.cookie,
+		scanWindow,
+	})
+	assert(!("error" in unchanged))
+
+	await disconnect()
+	const after = await server.pull({
+		clientId,
+		cookie: unchanged.cookie,
+		scanWindow,
+	})
+
+	// While connected, the same cookie gets only changes; after, the server
+	// has forgotten the view and resets.
+	expect(unchanged.patch).toEqual({ set: [], remove: [] })
+	assert(!("error" in after))
+	expect(after.patch).toMatchObject({
+		reset: true,
+		set: [{ value: message("m1") }],
+	})
 })

@@ -1,5 +1,5 @@
 import { PGlite } from "@electric-sql/pglite"
-import type { TandemServerStorageApi } from "@tanishqkancharla/tandem-server"
+import type { TandemBackendStorageApi } from "@tanishqkancharla/tandem-server"
 import {
 	tandemMigrations,
 	TandemServerSqlStorage,
@@ -51,7 +51,7 @@ const tables = {
  * a server restart would. Commit counts keep the restarts in the same places
  * when a trace replays.
  */
-class RestartingSqlStorage implements TandemServerStorageApi<DstSchema> {
+class RestartingSqlStorage implements TandemBackendStorageApi<DstSchema> {
 	restarts = 0
 	private commits = 0
 	private current: TandemServerSqlStorage<DstSchema>
@@ -62,12 +62,12 @@ class RestartingSqlStorage implements TandemServerStorageApi<DstSchema> {
 		this.current = open()
 	}
 
-	scan(...args: Parameters<TandemServerStorageApi<DstSchema>["scan"]>) {
+	scan(...args: Parameters<TandemBackendStorageApi<DstSchema>["scan"]>) {
 		return this.current.scan(...args)
 	}
 
 	async commit(
-		...args: Parameters<TandemServerStorageApi<DstSchema>["commit"]>
+		...args: Parameters<TandemBackendStorageApi<DstSchema>["commit"]>
 	) {
 		await this.current.commit(...args)
 		if (++this.commits % 5 !== 0) return

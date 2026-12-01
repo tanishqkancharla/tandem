@@ -82,13 +82,12 @@ Construct the server once in the Durable Object constructor, using the shared ap
 this.server = new TandemServer({ schema, relations: {}, storage })
 ```
 
-The example's [Worker source](https://github.com/tanishqkancharla/tandem/blob/main/examples/cloudflare/apps/server/src/index.ts) validates the request envelope and decodes push mutations with `MutationApi.codec(schema)`. Its routes are:
+The example's [Worker source](https://github.com/tanishqkancharla/tandem/blob/main/examples/cloudflare/apps/server/src/index.ts) passes sync requests to `handleTandemRequest(server.backend, request)`, which checks the request envelope and decodes push mutations with `MutationApi.codec(schema)`. Its routes are:
 
-| Route | Handler |
-| --- | --- |
-| `POST /api/tandem`, action `push` | `server.push(args)` |
-| `POST /api/tandem`, action `pull` | `server.pull(args)` |
-| `GET /api/tandem/events?clientId=…` | `createTandemEventStreamResponse(...)` |
+| Route                                       | Handler                                        |
+| ------------------------------------------- | ---------------------------------------------- |
+| `POST /api/tandem`, action `push` or `pull` | `handleTandemRequest(server.backend, request)` |
+| `GET /api/tandem/events?clientId=…`         | `createTandemEventStreamResponse(...)`         |
 
 The SSE handler returns a standard `Response`:
 
@@ -96,7 +95,7 @@ The SSE handler returns a standard `Response`:
 const clientId = url.searchParams.get("clientId")
 if (!clientId) return new Response("Missing clientId", { status: 400 })
 return createTandemEventStreamResponse({
-	remote: this.server,
+	engine: this.server.engine,
 	clientId: tag<ClientId>(clientId),
 	signal: request.signal,
 })

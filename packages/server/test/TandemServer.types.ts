@@ -11,7 +11,7 @@ import type {
 	UpdateMutationOp,
 } from "@tanishqkancharla/tandem-core"
 import { expectTypeOf } from "vitest"
-import type { TandemServerStorageApi } from "../src/index.js"
+import type { TandemBackendStorageApi } from "../src/index.js"
 import { TandemServer } from "../src/index.js"
 // @ts-expect-error Tagged internal errors are not part of the package API.
 import type { TandemServerError } from "../src/index.js"
@@ -44,7 +44,7 @@ const relations = defineRelations(schema, ({ one, many }) => ({
 	},
 }))
 
-declare const storage: TandemServerStorageApi<AppSchema>
+declare const storage: TandemBackendStorageApi<AppSchema>
 const server = new TandemServer({ schema, relations, storage })
 expectTypeOf(server).toEqualTypeOf<TandemServer<AppSchema, typeof relations>>()
 const remote: RemoteApi<AppSchema> = server

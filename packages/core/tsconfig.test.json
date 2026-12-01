@@ -15,7 +15,10 @@
 				"./src/clientStorage/TandemClientIndexedDbStorage.ts"
 			],
 			"@tanishqkancharla/tandem-server": ["../server/src/index.ts"],
-			"@tanishqkancharla/gatekeeper": ["../gatekeeper/src/Gatekeeper.ts"]
+			"@tanishqkancharla/gatekeeper": ["../gatekeeper/src/Gatekeeper.ts"],
+			"@tanishqkancharla/tandem-sync": ["../sync/src/index.ts"],
+			"@tanishqkancharla/tandem-backend": ["../backend/src/index.ts"],
+			"@tanishqkancharla/tandem-backend/sql": ["../backend/src/sql.ts"]
 		}
 	},
 	"include": ["src/**/*.ts", "test/**/*.ts", "benchmarks/**/*.ts"],

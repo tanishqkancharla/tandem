@@ -18,7 +18,7 @@ import {
 	type TandemServerSqlStorageArgs,
 	type TandemSqlDialect,
 	type TandemSqlRow,
-} from "../src/storage/TandemServerSqlStorage.js"
+} from "../src/sql.js"
 
 type Schema = {
 	tasks: { id: string; text: string; done: boolean }

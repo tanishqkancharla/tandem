@@ -22,7 +22,7 @@ import {
 } from "../src/tabs/TabEnvironment.js"
 import { Logger } from "../src/utils/Logger.js"
 import { TandemServer } from "../../server/src/TandemServer.js"
-import type { TandemTuple } from "../../server/src/storage/TandemServerStorage.js"
+import type { TandemTuple } from "../../backend/src/storage/TandemBackendStorage.js"
 
 type Schema = { items: { id: string; value: number; text: string } }
 

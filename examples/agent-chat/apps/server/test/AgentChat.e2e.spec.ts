@@ -13,7 +13,7 @@ import {
 import {
 	TandemServer,
 	TandemServerJsonFileStorage,
-	type TandemServerTransaction,
+	type TandemBackendTransaction,
 } from "@tanishqkancharla/tandem-server"
 import {
 	convertToModelMessages,
@@ -138,7 +138,7 @@ function isClientWrite(op: MutationOp<ChatSchema>) {
  * an append, anything else as the whole part.
  */
 function saveParts(
-	tx: TandemServerTransaction<ChatSchema, typeof relations>,
+	tx: TandemBackendTransaction<ChatSchema, typeof relations>,
 	reply: Message,
 	previous: UIPart[],
 	parts: UIPart[],

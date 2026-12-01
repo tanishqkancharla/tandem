@@ -125,7 +125,10 @@ test("HTTP mutation decoding rejects invalid fields before applying any operatio
 	expect(result.rejected).toEqual(
 		Array.from({ length: 4 }, () => ({
 			status: 400,
-			body: { error: "invalid-request", message: "Invalid Tandem request" },
+			body: {
+				error: "invalid-request",
+				message: "Invalid Tandem request: mutations did not decode",
+			},
 		})),
 	)
 	expect(result.pulled).toMatchObject({

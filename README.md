@@ -20,12 +20,14 @@ Tandem gives each client a local, queryable database. Writes apply locally first
 
 ## Packages
 
-| Package                                               | Description                                        |
-| ----------------------------------------------------- | -------------------------------------------------- |
-| [`@tanishqkancharla/tandem-core`](packages/core)      | Client database, schema, queries, and sync engine  |
-| [`@tanishqkancharla/tandem-server`](packages/server)  | Server database and storage adapters               |
-| [`@tanishqkancharla/tandem-react`](packages/react)    | React provider and hooks                           |
-| [`@tanishqkancharla/gatekeeper`](packages/gatekeeper) | Test harness for controlling call order and faults |
+| Package                                                | Description                                        |
+| ------------------------------------------------------ | -------------------------------------------------- |
+| [`@tanishqkancharla/tandem-core`](packages/core)       | Client database, schema, queries, and client sync  |
+| [`@tanishqkancharla/tandem-backend`](packages/backend) | Mutators, pulls, and storage adapters              |
+| [`@tanishqkancharla/tandem-sync`](packages/sync)       | Sync engine: client connections and pokes          |
+| [`@tanishqkancharla/tandem-server`](packages/server)   | `TandemServer`: backend and sync engine together   |
+| [`@tanishqkancharla/tandem-react`](packages/react)     | React provider and hooks                           |
+| [`@tanishqkancharla/gatekeeper`](packages/gatekeeper)  | Test harness for controlling call order and faults |
 
 ## Installation
 
