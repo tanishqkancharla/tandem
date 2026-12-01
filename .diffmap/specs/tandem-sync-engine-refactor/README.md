@@ -26,7 +26,7 @@ Each phase solves one problem that blocks the next. Only these five are needed t
 - [Phase 4: Stateless backend](04-phase-4-stateless-backend.md): Two instances serving one scope lose updates and can return torn pulls.
 - [Phase 5: Remote sync engine](05-phase-5-remote-engine.md): A serverless function cannot hold event streams, so other users' changes wait for the 60-second fallback pull.
 
-[Tandem's tables](07-tandems-tables.md) ✅ covers how apps install and upgrade the tables these phases add. [Deferred work](06-deferred.md) lists changes that help in some cases, such as Durable Object hibernation, each with the trigger that would justify building it, and the open question of what commits tell the engine.
+[Tandem's tables](07-tandems-tables.md) ✅ covers how apps install and upgrade the tables these phases add. [Tandem's metadata](08-tandem-metadata.md) lists the state Tandem stores besides app records, and how pushes and pulls use it. [Deferred work](06-deferred.md) lists changes that help in some cases, such as Durable Object hibernation, each with the trigger that would justify building it, and the open question of what commits tell the engine.
 
 ```ts [After Phase 5 (proposed)]
 // Backend, in a serverless function
