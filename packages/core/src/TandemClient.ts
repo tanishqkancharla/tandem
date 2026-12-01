@@ -14,7 +14,11 @@ import type {
 } from "./schema/Schema.js"
 import type { TandemClientStorageApi } from "./clientStorage/TandemClientStorage.js"
 import { getSchemaCodecs } from "./schema/collectionCodecs.js"
-import { SyncEngine, type ClientId, type RemoteApi } from "./sync/SyncEngine.js"
+import {
+	TandemClientSync,
+	type ClientId,
+	type RemoteApi,
+} from "./sync/TandemClientSync.js"
 import {
 	type AnyMutators,
 	clientMutatorTransaction,
@@ -150,12 +154,12 @@ export class TandemClient<
 
 	get clientId(): ClientId {
 		// Await ready before using the saved identity; hydration may replace this fallback.
-		return this.db.isReady && (this.syncEngine || this.tabSession)
+		return this.db.isReady && (this.clientSync || this.tabSession)
 			? this.db.replica.clientId
 			: this.initialClientId
 	}
 
-	private readonly syncEngine?: SyncEngine<Schema>
+	private readonly clientSync?: TandemClientSync<Schema>
 	private readonly tabSession?: TabSession<Schema, Relations>
 	private readonly logger: LoggerApi
 	private readonly rng: RngApi
@@ -256,8 +260,8 @@ export class TandemClient<
 			rng: this.rng,
 		})
 
-		this.syncEngine = remote
-			? new SyncEngine({
+		this.clientSync = remote
+			? new TandemClientSync({
 					remote,
 					db: this.db,
 					autoConnect,
@@ -301,7 +305,7 @@ export class TandemClient<
 			}
 
 			this.logger.info({ message: "committing mutator", mutator: name })
-			const syncEngine = this.syncEngine
+			const clientSync = this.clientSync
 			const committed = errore.try({
 				try: () => {
 					if (this.tabSession) {
@@ -315,8 +319,8 @@ export class TandemClient<
 						)
 						return commitPromise
 					}
-					if (!syncEngine) return this.db.commit(transaction)
-					const commitPromise = syncEngine.commit(transaction, call)
+					if (!clientSync) return this.db.commit(transaction)
+					const commitPromise = clientSync.commit(transaction, call)
 					commitPromise.catch((error) => {
 						this.logger.error({ message: "error pushing mutation", error })
 					})
@@ -341,9 +345,9 @@ export class TandemClient<
 			if (result instanceof Error) throw result
 			return
 		}
-		if (!this.syncEngine) return
+		if (!this.clientSync) return
 		this.logger.info({ message: "pulling from remote" })
-		return this.syncEngine.queuePull()
+		return this.clientSync.queuePull()
 	}
 
 	query<Query extends RelationalQuery<Schema, Relations>>(
@@ -369,7 +373,7 @@ export class TandemClient<
 		)
 		const unsubscribe = this.tabSession
 			? this.tabSession.subscribe(encoded)
-			: this.syncEngine?.subscribe(encoded)
+			: this.clientSync?.subscribe(encoded)
 
 		return {
 			result,
@@ -396,7 +400,7 @@ export class TandemClient<
 		}
 
 		this.logger.info({ message: "committing transaction" })
-		if (!this.syncEngine && !this.tabSession) {
+		if (!this.clientSync && !this.tabSession) {
 			this.db.commit(transaction)
 			return Promise.resolve()
 		}
@@ -404,7 +408,7 @@ export class TandemClient<
 			? this.tabSession.commit(transaction).then((result) => {
 					if (result instanceof Error) throw result
 				})
-			: this.syncEngine!.commit(transaction)
+			: this.clientSync!.commit(transaction)
 
 		// Ignored commit promises should not surface unhandled rejections.
 		commitPromise.catch((error) => {
@@ -420,9 +424,9 @@ export class TandemClient<
 			if (result instanceof Error) throw result
 			return () => this.disconnect()
 		}
-		if (!this.syncEngine)
+		if (!this.clientSync)
 			throw new Error("Attempted to connect without a remote server configured")
-		return this.syncEngine.connect()
+		return this.clientSync.connect()
 	}
 
 	async disconnect() {
@@ -431,13 +435,13 @@ export class TandemClient<
 			if (result instanceof Error) throw result
 			return
 		}
-		if (!this.syncEngine) {
+		if (!this.clientSync) {
 			this.logger.warn({
 				message: "attempted to disconnect without a remote server configured",
 			})
 			return
 		}
-		return this.syncEngine.disconnect()
+		return this.clientSync.disconnect()
 	}
 
 	/**
@@ -466,7 +470,7 @@ export class TandemClient<
 			if (result instanceof Error) throw result
 			return
 		}
-		if (this.syncEngine) return this.syncEngine.clear()
+		if (this.clientSync) return this.clientSync.clear()
 		const result = await this.db.clear()
 		if (result instanceof Error) throw result
 	}

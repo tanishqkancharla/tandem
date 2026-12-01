@@ -1,6 +1,6 @@
 import * as errore from "errore"
 import type { AsyncUnsubscribe } from "../utils/typeUtils.js"
-import type { ClientApi } from "./SyncEngine.js"
+import type { ClientApi } from "./TandemClientSync.js"
 
 type TandemEventListener = (event: { data?: unknown }) => void
 

@@ -5,11 +5,11 @@ import type { ScanWindow } from "../query/Query.js"
 import type { AnyRelations, AnySchema } from "../schema/Schema.js"
 import type { CollectionCodecs } from "../schema/collectionCodecs.js"
 import {
-	SyncEngine,
+	TandemClientSync,
 	type ClientId,
 	type PushResponse,
 	type RemoteApi,
-} from "../sync/SyncEngine.js"
+} from "../sync/TandemClientSync.js"
 import type { Mutation, MutationId } from "../transaction/Transaction.js"
 import type { LoggerApi } from "../utils/Logger.js"
 import type { RngApi } from "../utils/randomId.js"
@@ -85,7 +85,7 @@ export class TabHub<
 	readonly leaderId: string
 	private readonly channel: TabChannelApi
 	private readonly db: Database<Schema, Relations>
-	private readonly syncEngine: SyncEngine<Schema>
+	private readonly clientSync: TandemClientSync<Schema>
 	private readonly codecs: CollectionCodecs<Schema>
 	private readonly logger: LoggerApi
 	private readonly watchTab: TabHubArgs<Schema, Relations>["watchTab"]
@@ -107,7 +107,7 @@ export class TabHub<
 		this.channel = args.channel
 		this.db = args.db
 		const { remote } = args
-		this.syncEngine = new SyncEngine({
+		this.clientSync = new TandemClientSync({
 			// Observe pushes so a tab's commit awaits the server response that carried it.
 			remote: {
 				connect: async (api) => {
@@ -173,7 +173,7 @@ export class TabHub<
 		this.registration?.resolve()
 		this.registration = undefined
 		this.connected = false
-		await this.syncEngine.disconnect()
+		await this.clientSync.disconnect()
 		const flushed = await this.db.flushClientStorage()
 		if (flushed instanceof Error)
 			this.logger.error({
@@ -293,7 +293,7 @@ export class TabHub<
 				await this.updateConnection()
 				return { ok: true }
 			case "pullFromRemote":
-				await this.syncEngine.queuePull()
+				await this.clientSync.queuePull()
 				return this.snapshot(sessionId)
 			case "flush": {
 				const result = await this.db.flushClientStorage()
@@ -301,13 +301,13 @@ export class TabHub<
 			}
 			case "clear": {
 				this.pushAttempts.clear()
-				const cleared = await this.syncEngine
+				const cleared = await this.clientSync
 					.clear()
 					.catch((cause: unknown) => new TabConnectionError({ cause }))
 				// The clear reconnects, which can outlast this leader. A stopped leader
 				// releases that connection and leaves storage to the next leader.
 				if (this.stopped) {
-					await this.syncEngine.disconnect()
+					await this.clientSync.disconnect()
 					return unavailable("Leader stopped")
 				}
 				// A failed clear leaves the engine disconnected; reconnect if tabs want it.
@@ -336,18 +336,18 @@ export class TabHub<
 
 	private updateConnection({ sync = false } = {}) {
 		// A disconnect must not wait for a connect the remote has not answered. The
-		// queued disconnect below then cancels that connect, as SyncEngine does.
+		// queued disconnect below then cancels that connect, as TandemClientSync does.
 		if (!this.wantsConnection) this.registration?.resolve()
 		this.connection = this.connection
 			.catch(() => {})
 			.then(async () => {
 				const wanted = this.wantsConnection
 				if (wanted && !this.connected) {
-					// SyncEngine.connect also pulls and pushes. Connection control waits
+					// TandemClientSync.connect also pulls and pushes. Connection control waits
 					// only for the remote to accept, so a stalled sync cannot block it.
 					const registration = Promise.withResolvers<void>()
 					this.registration = registration
-					void this.syncEngine.connect().catch((cause: unknown) => {
+					void this.clientSync.connect().catch((cause: unknown) => {
 						registration.reject(new TabConnectionError({ cause }))
 						this.logger.error({
 							message: "error syncing after connect",
@@ -358,9 +358,9 @@ export class TabHub<
 					this.connected = true
 				} else if (wanted && sync) {
 					// Like connect, pull and then push what is still pending.
-					void this.syncEngine
+					void this.clientSync
 						.queuePull()
-						.then(() => this.syncEngine.queuePush())
+						.then(() => this.clientSync.queuePush())
 						.catch((error: unknown) =>
 							this.logger.error({
 								message: "error syncing after connect",
@@ -372,7 +372,7 @@ export class TabHub<
 				if (!wanted && (this.connected || this.registration)) {
 					this.connected = false
 					this.registration = undefined
-					await this.syncEngine.disconnect()
+					await this.clientSync.disconnect()
 				}
 			})
 		return this.connection
@@ -407,7 +407,7 @@ export class TabHub<
 						unreachable(op)
 				}
 			}
-			committed = this.syncEngine.commit(tx, mutation.mutator, {
+			committed = this.clientSync.commit(tx, mutation.mutator, {
 				clientId: sessionId,
 				mutationId: mutation.id,
 			})
@@ -491,7 +491,7 @@ export class TabHub<
 			// The connection path already reports the failure to the logger.
 			if (connection instanceof Error || this.stopped) return
 			if (!attempt.response && this.db.outbox.get([mutationId])) {
-				const pushed = await this.syncEngine
+				const pushed = await this.clientSync
 					.queuePush()
 					.catch(
 						(cause: unknown) =>
@@ -542,7 +542,7 @@ export class TabHub<
 		}
 		for (const [key, query] of queries)
 			if (!state.subscriptions.has(key))
-				state.subscriptions.set(key, this.syncEngine.subscribe(query))
+				state.subscriptions.set(key, this.clientSync.subscribe(query))
 		this.db.setSessionScanWindow(sessionId, scanWindow)
 	}
 

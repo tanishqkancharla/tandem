@@ -49,7 +49,7 @@ import type {
 	Cookie,
 	Patch,
 	PullResponse,
-} from "./sync/SyncEngine.js"
+} from "./sync/TandemClientSync.js"
 import type { MutatorCall } from "./mutator/Mutator.js"
 import type { LoggerApi } from "./utils/Logger.js"
 import type { RngApi } from "./utils/randomId.js"

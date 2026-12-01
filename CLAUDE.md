@@ -61,7 +61,7 @@ Tandem uses a Git-inspired sync model:
 ### Key Files
 - `src/TandemClient.ts`: Main client interface
 - `src/Database.ts`: Local database implementation
-- `src/sync/SyncEngine.ts`: Synchronization logic
+- `src/sync/TandemClientSync.ts`: Synchronization logic
 - `src/query/Query.ts`: Query builder and execution
 - `src/storage/Storage.ts`: Storage abstraction layer
 - `src/transaction/Transaction.ts`: Transaction management

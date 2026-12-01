@@ -7,7 +7,7 @@ import type {
 } from "../schema/Schema.js"
 import type { ScanWindow } from "../query/Query.js"
 import type { CollectionCodecs } from "../schema/collectionCodecs.js"
-import type { ClientId, Cookie } from "../sync/SyncEngine.js"
+import type { ClientId, Cookie } from "../sync/TandemClientSync.js"
 import type { Mutation, MutationId } from "../transaction/Transaction.js"
 import type { MutatorCall } from "../mutator/Mutator.js"
 import { isEqual } from "../utils/objectUtils.js"
@@ -17,7 +17,7 @@ export type TandemClientBase<Record> = {
 	lastWrittenBy: MutationId
 }
 
-/** Durable replica tuples. Sync hydration and delivery are owned by SyncEngine. */
+/** Durable replica tuples. Sync hydration and delivery are owned by TandemClientSync. */
 export type TandemClientTuple<Schema extends AnySchema> =
 	| SchemaToTupleSchema<Schema>
 	| {

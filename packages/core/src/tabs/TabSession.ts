@@ -5,7 +5,7 @@ import type { Database } from "../Database.js"
 import type { EncodedQuery, ScanWindow } from "../query/Query.js"
 import type { AnyRelations, AnySchema } from "../schema/Schema.js"
 import type { CollectionCodecs } from "../schema/collectionCodecs.js"
-import type { ClientId } from "../sync/SyncEngine.js"
+import type { ClientId } from "../sync/TandemClientSync.js"
 import type {
 	Mutation,
 	MutationId,

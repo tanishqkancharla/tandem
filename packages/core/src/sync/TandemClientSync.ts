@@ -115,16 +115,16 @@ export namespace PatchApi {
 	}
 }
 
-export type SyncEngineArgs<Schema extends AnySchema> = {
-	remote: SyncEngine<Schema>["remote"]
-	db: SyncEngine<Schema>["db"]
+export type TandemClientSyncArgs<Schema extends AnySchema> = {
+	remote: TandemClientSync<Schema>["remote"]
+	db: TandemClientSync<Schema>["db"]
 	autoConnect?: boolean
-	logger: SyncEngine<Schema>["logger"]
+	logger: TandemClientSync<Schema>["logger"]
 	syncInterval: number | TimerApi
 	rng?: RngApi
 }
 
-export class SyncEngine<Schema extends AnySchema> {
+export class TandemClientSync<Schema extends AnySchema> {
 	private syncQueue: TaskQueue<"pull" | "push">
 	private readonly db: Database<Schema>
 	private readonly remote: RemoteApi<Schema>
@@ -149,7 +149,7 @@ export class SyncEngine<Schema extends AnySchema> {
 		return this.db.replica.clientId
 	}
 
-	constructor(args: SyncEngineArgs<Schema>) {
+	constructor(args: TandemClientSyncArgs<Schema>) {
 		this.logger = args.logger
 		this.remote = args.remote
 		this.db = args.db

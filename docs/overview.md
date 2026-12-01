@@ -19,9 +19,9 @@ Tandem handles these in the data layer, so app code can read and write local dat
 graph LR
 	App --> TandemClient
 	TandemClient --> LocalDB[Local database]
-	TandemClient --> SyncEngine[Sync engine]
+	TandemClient --> ClientSync[Client sync]
 	LocalDB --> ClientStorage[IndexedDB, optional]
-	SyncEngine -->|HTTP or RPC| Server[TandemServer]
+	ClientSync -->|HTTP or RPC| Server[TandemServer]
 ```
 
 ### `TandemClient`

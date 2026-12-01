@@ -1,7 +1,7 @@
 import type { ScanWindow } from "../query/Query.js"
 import type { AnySchema, CollectionName } from "../schema/Schema.js"
 import type { CollectionCodecs } from "../schema/collectionCodecs.js"
-import type { ClientId, PatchSetOp } from "../sync/SyncEngine.js"
+import type { ClientId, PatchSetOp } from "../sync/TandemClientSync.js"
 import type { Mutation, MutationOp } from "../transaction/Transaction.js"
 import { unreachable } from "../utils/typeUtils.js"
 
