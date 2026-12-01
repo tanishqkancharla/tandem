@@ -1,4 +1,4 @@
-# Phase 2: Data-less pokes
+# Phase 2: Data-less pokes ✅
 
 ## Problem
 
@@ -80,3 +80,53 @@ connectTandemEventSource({ url: `/api/tandem/events?clientId=${clientId}`, poke 
 
 3. **Streamed text still streams smoothly.** Pokes arriving during an in-flight pull coalesce into one follow-up pull via `TaskQueue`, so viewers receive updates once per pull round trip (~100–300 ms).
 4. **Verification.** Remove live-payload-only tests ([[packages/server/test/Append.spec.ts]], [[packages/server/test/LivePokeBatching.spec.ts]]), simplify [[packages/core/test/sync/live.spec.ts]] to bare-poke behavior, update [[examples/agent-chat/apps/server/test/AgentChat.e2e.spec.ts]] to assert incremental pulls see intermediate text, and update `dst/` to drop live-append checks while keeping named-mutator append coverage.
+
+## Result
+
+Committed locally in `b83ce8f`, not pushed. A poke is now an empty call, and the SSE stream sends `event: poke` with no data. The commit removes 3,310 lines and adds 279 across 50 files. `instanceId` stays as the client ID that server-run named mutations pass to their hooks; [Phase 4](04-phase-4-stateless-backend.md) replaces it.
+
+One scenario ran against both builds: a viewer behind a JSON transport whose pulls take 15 ms, while the server commits 300 text chunks 4 ms apart.
+
+| Check | Before (`acc9597`) | After (`b83ce8f`) |
+| --- | --- | --- |
+| SSE frame after an append | `data: {"revision":…,"append":[{"text":"Hello",…}]}` | `data:` (empty) |
+| Pokes with a payload | 33 | 0 |
+| Pulls during the stream | 3 | 99 |
+| Text updates the viewer showed | 3 | 99 |
+| Text only grew; viewer reached the final text | yes; yes | yes; yes |
+| Core test with the pull queue's merge removed | n/a | Fails: 3 pulls instead of 2 |
+| DST, 100 seeds, 5 clients, 20% faults, 3% crashes | 87 ok, 13 ordinary-checkpoint mismatches | 92 ok, 8 ordinary-checkpoint mismatches |
+| Same DST at the repaired checkpoint | 100 of 100 pass | 100 of 100 pass |
+
+Pulls rise as planned: about one per pull round trip while text streams. Ordinary-checkpoint mismatches come from lost pokes, which the fallback pull repairs; no new violation kind appeared. All package tests pass, including MySQL and Postgres, the Cloudflare and agent-chat e2e tests, and the todo browser tests.
+
+## Commit summary
+
+`b83ce8f` Make pokes data-less
+
+1. **Client.** `ClientApi.poke` takes no argument and queues a pull ([[b83ce8f:packages/core/src/sync/SyncEngine.ts#L208-L214]]). `PokePayload`, `PokeApi`, `Revision`, `AppendableField`, `deferPull`, `livePullDelay`, `livePullMaxDelay`, and the live layer in `Database` (`applyPoke`, live records, restore rebuild) are gone.
+2. **Server.** `emitPokes` pokes the pusher and every client whose dependencies hold a changed collection, or that has not pulled yet ([[b83ce8f:packages/server/src/TandemServer.ts#L868-L891]]). `LivePayloadBuffer`, `lastWrites`, `commitCount`, `livePokeInterval`, and the before-image reads in commit are gone. A storage notification pokes every client.
+3. **SSE.** `createTandemEventStreamResponse` and `connectTandemEventSource` take no `schema`; a slow reader keeps one pending poke ([[b83ce8f:packages/server/src/TandemEventStream.ts#L42-L60]]).
+4. **Tests.** `Append.spec.ts` and `LivePokeBatching.spec.ts` are deleted. [[b83ce8f:packages/core/test/sync/live.spec.ts]] now checks that commits reach the client through pulls and that pokes during a pull share one follow-up pull. The agent-chat e2e checks that viewers see text in steps with fewer pulls than tokens.
+5. **DST.** The server timer, `serverTick`, and payload coverage are gone; pokes are one coverage count. The CLI test uses seeds 21 and 23.
+6. **Docs and rules.** The README, twelve docs pages, and rules R0003, R0004, and R0006 drop payloads, live records, revisions, and the `schema` argument.
+7. **Dead code.** `ScanWindowDependencies` keeps only `collections`; its membership fields served only live appends. `ClientApi` loses its unused schema parameter.
+
+```changes
+b83ce8f
+packages/core/src/sync/SyncEngine.ts
+packages/core/src/Database.ts
+packages/core/src/sync/TandemEventSource.ts
+packages/server/src/TandemServer.ts
+packages/server/src/TandemEventStream.ts
+packages/core/test/sync/live.spec.ts
+packages/server/test/LivePokes.spec.ts
+packages/server/test/TandemEventStream.spec.ts
+packages/server/test/LiveEventStream.spec.ts
+examples/agent-chat/apps/server/test/AgentChat.e2e.spec.ts
+dst/DstWorld.ts
+dst/DstSimulation.ts
+docs/sync.md
+docs/server.md
+tools/semvariant/rules/R0003.md
+```

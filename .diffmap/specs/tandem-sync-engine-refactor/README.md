@@ -21,7 +21,7 @@ flowchart LR
 Each phase solves one problem that blocks the next. Only these five are needed to reach the goal.
 
 - [Phase 1: Durable client acks](01-phase-1-durable-acks.md) ✅: A retry after a restart applies a mutation twice on SQL storage, and on a stateless backend every request is a restart.
-- [Phase 2: Data-less pokes](02-phase-2-dataless-pokes.md): Poke payloads depend on revisions numbered by one process, which a stateless backend cannot provide.
+- [Phase 2: Data-less pokes](02-phase-2-dataless-pokes.md) ✅: Poke payloads depend on revisions numbered by one process, which a stateless backend cannot provide.
 - [Phase 3: Split backend and sync engine](03-phase-3-split.md): Running mutators and holding connections share memory in one class, so they cannot run in different processes.
 - [Phase 4: Stateless backend](04-phase-4-stateless-backend.md): Two instances serving one scope lose updates and can return torn pulls.
 - [Phase 5: Remote sync engine](05-phase-5-remote-engine.md): A serverless function cannot hold event streams, so other users' changes wait for the 60-second fallback pull.
