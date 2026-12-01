@@ -29,6 +29,7 @@
 		},
 		"test": {
 			"dependsOn": ["^build"],
+			"env": ["TANDEM_MYSQL_URL", "TANDEM_POSTGRES_URL"],
 			"outputs": []
 		},
 		"test:e2e": {

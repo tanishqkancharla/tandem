@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Tests use in-process or disposable file storage; no services or authentication
-# need repair on wake. Dependencies and browser binaries belong in setup only.
+# Most tests use in-process storage. The SQL driver tests use the MySQL and
+# Postgres containers from setup; make sure they are running after a wake.
+# Dependencies and browser binaries belong in setup only.
+if systemctl is-enabled --quiet docker 2>/dev/null; then
+  sudo systemctl start docker
+  sudo docker start tandem-mysql tandem-postgres >/dev/null
+fi

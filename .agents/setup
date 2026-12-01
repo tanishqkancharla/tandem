@@ -28,3 +28,35 @@ time pnpm --filter @tandem/example-todo-web exec playwright install chromium
 
 echo 'Building workspace packages and priming the Turbo cache'
 time pnpm build
+
+echo 'Starting MySQL and Postgres for the SQL driver tests'
+# Systemd starts Docker in every orb restored from the snapshot, and Docker
+# restarts the containers. Tests find them through TANDEM_MYSQL_URL and
+# TANDEM_POSTGRES_URL, which the login profile exports for Amp and services.
+time sudo systemctl enable --now docker
+start_database() {
+  local name="$1"
+  shift
+  if ! sudo docker container inspect "$name" >/dev/null 2>&1; then
+    time sudo docker run --detach --name "$name" --restart unless-stopped "$@"
+  fi
+  sudo docker start "$name" >/dev/null
+}
+start_database tandem-mysql --publish 127.0.0.1:3306:3306 \
+  --env MYSQL_ROOT_PASSWORD=tandem --env MYSQL_DATABASE=tandem \
+  mysql:8.4 --innodb-flush-log-at-trx-commit=0 --skip-log-bin
+start_database tandem-postgres --publish 127.0.0.1:5432:5432 \
+  --env POSTGRES_PASSWORD=tandem --env POSTGRES_DB=tandem \
+  postgres:17 -c fsync=off -c synchronous_commit=off -c full_page_writes=off
+# Wait until both accept connections, so the snapshot holds initialized data.
+time timeout 120 bash -c 'until sudo docker exec tandem-mysql mysql -uroot -ptandem -h127.0.0.1 -e "select 1" tandem >/dev/null 2>&1; do sleep 1; done'
+time timeout 60 bash -c 'until sudo docker exec tandem-postgres pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1; do sleep 1; done'
+profile_marker='# Tandem SQL driver test databases'
+if ! grep -Fqx "$profile_marker" "$HOME/.bash_profile" 2>/dev/null; then
+  cat >> "$HOME/.bash_profile" <<PROFILE
+
+$profile_marker
+export TANDEM_MYSQL_URL=mysql://root:tandem@127.0.0.1:3306/tandem
+export TANDEM_POSTGRES_URL=postgres://postgres:tandem@127.0.0.1:5432/tandem
+PROFILE
+fi
