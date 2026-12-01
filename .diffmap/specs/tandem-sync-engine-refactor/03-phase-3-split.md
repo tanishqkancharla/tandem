@@ -24,16 +24,16 @@ flowchart LR
 
 ## The interface
 
-The backend tells the engine two things: the window and record keys of each client's pull, and what each commit wrote. The engine needs no storage, schema, or database connection, which is what lets [Phase 5](05-phase-5-remote-engine.md) put it in another process. In this phase the engine pokes as today: a client whose window reads a collection the commit wrote, and the pusher, so it pulls its acknowledgement. Sending whole windows and writes, with values before and after, rather than collection names, costs nothing now and lets [exact pokes](06-deferred.md#exact-pokes) change only the engine later.
+The backend tells the engine two things: the window of each client's pull, and what each commit wrote. The engine needs no storage, schema, or database connection, which is what lets [Phase 5](05-phase-5-remote-engine.md) put it in another process. In this phase the engine pokes as today: a client whose window reads a collection the commit wrote, and the pusher, so it pulls its acknowledgement. Sending whole windows and writes, with values before and after, rather than collection names, costs nothing now and lets [exact pokes](06-deferred.md#exact-pokes) change mostly the engine later.
 
 ```ts [Backend, engine, and bundle (proposed)]
 type TandemWrite = { collection: string; key: string; before?: Rec; after?: Rec }
 
 interface TandemSyncEngineApi {
-	/** After each pull: the client's window and the record keys it now has. */
-	setWindow(clientId: ClientId, window: ScanWindow, view: string[]): Promise<void>
-	/** After each commit: the written records and the client that pushed them. */
-	commit(writes: TandemWrite[], pusher?: ClientId): Promise<void>
+	/** After each pull: the window the client now reads. */
+	setWindow(clientId: ClientId, window: ScanWindow): Promise<void>
+	/** After each commit: the written records, and the client that pushed them or undefined for a server-side commit. */
+	commit(writes: TandemWrite[], pusher: ClientId | undefined): Promise<void>
 }
 
 class TandemSyncEngine implements TandemSyncEngineApi {
@@ -55,6 +55,8 @@ class TandemServer {
 // [!note L16] Without an engine, clients sync by their own pushes and fallback pulls.
 // [!note L18] pull gains a context so apps can authorize reads, as push already can.
 ```
+
+`pusher` is required so every call site decides: a push passes its client, and a rejected push passes `[]` with it so the pusher still pulls its acknowledgement; server code, such as `server.mutate` or an `afterCommit` hook, passes `undefined`. The engine does not get the record keys a pull returned, because poking by collection does not use them; [exact pokes](06-deferred.md#exact-pokes) add them when built.
 
 `subscribe` and `query` stay on the backend and see only commits made through it. `TandemServerTransaction` and `TandemServerStorageApi` become `TandemBackendTransaction` and `TandemBackendStorageApi`.
 

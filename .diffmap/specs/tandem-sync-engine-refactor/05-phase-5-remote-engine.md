@@ -20,7 +20,7 @@ start "A client pulls through a function, then another client's push pokes it"
 step "Client connects to the engine and pulls through the backend"
   Client -> Engine: connect (WebSocket or SSE, signed client token)
   Client -> Fn: pull()
-  Fn -> Engine: setWindow(client, window, view, seq 1)
+  Fn -> Engine: setWindow(client, window, seq 1)
   Engine.windows = client: tasks where project = A
 
 step "Another client's push commits task 7 in project A"

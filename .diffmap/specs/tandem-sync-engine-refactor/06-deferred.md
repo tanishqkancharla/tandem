@@ -12,9 +12,9 @@ These changes help in some cases but are not needed to run Tandem on serverless 
 
 ## Exact pokes
 
-**Problem.** The engine pokes every client whose window reads a collection the commit wrote ([[packages/server/src/TandemServer.ts#TandemServer.emitLivePokes]]). In a scope where clients watch different projects, a write to project A makes clients watching project B pull, and their pulls return nothing. Each wasted pull scans every row of each collection the window reads ([[packages/server/src/storage/TandemServerSqlStorage.ts#TandemServerSqlStorage.scan]]).
+**Problem.** The engine pokes every client whose window reads a collection the commit wrote ([[packages/server/src/TandemServer.ts#TandemServer.emitPokes]]). In a scope where clients watch different projects, a write to project A makes clients watching project B pull, and their pulls return nothing. Each wasted pull scans every row of each collection the window reads ([[packages/server/src/storage/TandemServerSqlStorage.ts#TandemServerSqlStorage.scan]]).
 
-**Change.** Poke a client only when it has a written record, or when the record's old or new value matches one of its query nodes. The engine indexes clients by record key and by collection, so a write checks only clients that could match. [Phase 3](03-phase-3-split.md) already sends windows and before-and-after values, so only the engine changes.
+**Change.** Poke a client only when it has a written record, or when the record's old or new value matches one of its query nodes. The engine indexes clients by record key and by collection, so a write checks only clients that could match. [Phase 3](03-phase-3-split.md) already sends windows and before-and-after values. This adds the record keys each pull returned as a `view` argument to `setWindow`; the rest changes only in the engine.
 
 ```ts [The rule (proposed)]
 function mayChange(client: SyncClient, write: TandemWrite): boolean {

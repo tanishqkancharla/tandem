@@ -77,7 +77,7 @@ interface TandemBackendStorageApi<Schema> {
  TandemBackend.readPull(args) [[packages/server/src/TandemServer.ts#TandemServer.readPull]]
 +├── storage.readTransaction((tx) => read tandem_clients and the scan window)
  ├── patch = { reset: true, set: every record in the window }
- └── engine.setWindow(clientId, window, view)
+ └── engine.setWindow(clientId, window)
 ```
 
 `tandem_scopes` holds one row per scope, added as migration `0002_scopes` under the rules in [Tandem's tables](07-tandems-tables.md). Server-owned mutations (`backend.mutate`) take the same lock, and their context gets a random mutation ID instead of an instance counter. Storage without these methods, such as D1 and the JSON file, keeps the run queue and needs one process per scope, as today.
