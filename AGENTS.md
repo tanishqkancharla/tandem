@@ -11,3 +11,4 @@ Edit the owning rule files, then run `pnpm semvariant generate` and `pnpm semvar
 ## Rules
 
 - R0001: Follow Tandem's repository conventions and validation requirements.
+- R0009: Separate a test's setup, action, and assertion phases with a blank line.
