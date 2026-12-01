@@ -2,7 +2,7 @@
 
 ## Problem
 
-Moving the backend's state out of memory means Tandem keeps tables of its own in the app's database: `tandem_clients` in [Phase 1](01-phase-1-durable-acks.md), `tandem_scopes` in [Phase 4](04-phase-4-stateless-backend.md), and maybe `tandem_client_views` [later](06-deferred.md#persist-views). Each release can add one. The app has to install them with whatever migration tool it uses, Tandem has to know whether they are there, and a rolling deploy must not break while old and new code share one database.
+Moving the backend's state out of memory means Tandem keeps tables of its own in the app's database: `tandem_clients` in [Phase 1](01-phase-1-durable-acks.md), and maybe `tandem_client_views` [later](06-deferred.md#persist-views). Each release can add one. The app has to install them with whatever migration tool it uses, Tandem has to know whether they are there, and a rolling deploy must not break while old and new code share one database.
 
 Without a plan, each phase would invent its own setup step, and a missing table would show up only as "SQL storage could not commit rows" on the first push.
 
@@ -16,7 +16,7 @@ Built in `3ac1548` with [Phase 1](01-phase-1-durable-acks.md) ([[3ac1548:package
 // packages/server/src/storage/tandemMigrations.ts
 const migrations = [
 	{ name: "0001_clients", up: (db) => [db.schema.createTable("tandem_clients").ifNotExists() /* ... */] },
-	// Phase 4 appends { name: "0002_scopes", ... }
+	// Later phases append { name: "0002_...", ... }
 ]
 
 // Each migration compiles to: create tandem_migrations if not exists,
