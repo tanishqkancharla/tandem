@@ -28,7 +28,7 @@ Every field `TandemServer` kept in memory before this plan, and the phase that r
 
 ## Conflicting writes across instances
 
-Each push runs every mutation in its own transaction at snapshot isolation: Postgres `REPEATABLE READ`, MySQL `SERIALIZABLE` (InnoDB's `REPEATABLE READ` does not abort conflicting updates), and SQLite and D1 as they are, since they allow one writer at a time. When two transactions write the same row, the database aborts one, and the backend reruns that mutation from the start. This is what [Replicache requires](https://doc.replicache.dev/concepts/db-isolation-level) of its push and pull endpoints, and it needs no lock, table, or scope from the app: writes to different records run in parallel.
+Each push runs every mutation in its own transaction at snapshot isolation: Postgres `REPEATABLE READ`, MySQL `SERIALIZABLE` (InnoDB's `REPEATABLE READ` does not abort conflicting updates), and SQLite and libSQL as they are, since they allow one writer at a time. When two transactions write the same row, the database aborts one, and the backend reruns that mutation from the start. This is what [Replicache requires](https://doc.replicache.dev/concepts/db-isolation-level) of its push and pull endpoints, and it needs no lock, table, or scope from the app: writes to different records run in parallel.
 
 ```services diff [Two function instances append to the same reply]
  service A "Function instance A"
@@ -89,6 +89,8 @@ interface TandemBackendStorageApi<Schema> {
 ```
 
 A retried mutator runs again from the start, so it must not have effects outside its transaction; `afterCommit` hooks and pokes run only after the commit that succeeds. Server-owned mutations (`backend.mutate`) use the same transaction and retry, and their context gets a random mutation ID instead of an instance counter. Storage without `transaction`, such as the JSON file, keeps the run queue and needs one process for its data, as today.
+
+`transaction` must be interactive: the mutator reads, decides, and writes while the transaction stays open. Postgres (including Neon's WebSocket `Pool`), MySQL, and libSQL support that. D1 and Neon's HTTP `neon()` driver do not; they only commit a batch whose statements are all known before it is sent ([D1 `batch()`](https://developers.cloudflare.com/d1/worker-api/d1-database), [Neon HTTP transactions](https://neon.com/docs/serverless/serverless-driver)). Their adapters leave `transaction` out, so they stay one process per database, and [D1 behind stateless Workers](06-deferred.md#d1-behind-stateless-workers) is deferred.
 
 What this does not prevent: two mutators that each read one record and write the other ("write skew") can both commit. Replicache accepts the same limit; `SERIALIZABLE` on Postgres would close it at the cost of more retries.
 

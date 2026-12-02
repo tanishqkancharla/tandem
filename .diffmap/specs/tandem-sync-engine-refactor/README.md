@@ -1,6 +1,6 @@
 # Split Tandem sync engine
 
-A plan to run Tandem's server on serverless hosts such as Vercel, Netlify, and Lambda, by splitting [[packages/server/src/TandemServer.ts#TandemServer]] into a stateless `TandemBackend` and a long-lived `TandemSyncEngine`. Phases 1 to 3 are built; Phase 3 is committed locally and not pushed. Phases 4 and 5 are not built, and their names and APIs are proposed.
+A plan to run Tandem's server on serverless hosts such as Vercel, Netlify, and Lambda, by splitting [[packages/server/src/TandemServer.ts#TandemServer]] into a stateless `TandemBackend` and a long-lived `TandemSyncEngine`. Phases 1 to 3 are built and shipped. Phases 4 and 5 are not built, and their names and APIs are proposed.
 
 ## Problem
 
@@ -39,4 +39,15 @@ const backend = new TandemBackend({
 const server = new TandemServer({ schema, relations, storage, mutators })
 ```
 
-Out of scope: Ably or Pusher, and database change feeds.
+## Scope: one shared database
+
+This plan targets one deployment shape: stateless backend instances over one shared Postgres or MySQL database, which every instance can reach and which runs interactive transactions. SQLite and libSQL keep working with one process, as today.
+
+Two other shapes are [deferred](06-deferred.md), because each needs its own design and neither blocks this one:
+
+| Shape | Example | Why it is deferred |
+| --- | --- | --- |
+| [Actor per room](06-deferred.md#actor-per-room) | Each Durable Object or Rivet actor owns one room's SQLite | The data is split across many small databases. That raises its own questions, such as how one client syncs several rooms, and Phase 4's concurrency work does not apply to it |
+| [D1 behind stateless Workers](06-deferred.md#d1-behind-stateless-workers) | Workers share one D1 database | D1 has no interactive transactions, so Phase 4's snapshot isolation cannot run on it. It needs a single-writer object for pushes |
+
+Also out of scope: Ably or Pusher, and database change feeds.
