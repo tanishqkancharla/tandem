@@ -35,6 +35,6 @@ const storage = new TandemServerPostgresStorage({ schema, database: pool })
 const server = new TandemServer({ schema, relations: {}, storage })
 ```
 
-The adapter uses Kysely's PostgreSQL driver for reads and transactions. Booleans stay native PostgreSQL booleans. Choose column types that the driver returns as JavaScript strings, numbers, or booleans; other types need [custom mappings](custom.md#custom-sql-mappings).
+The adapter uses Kysely's PostgreSQL driver for reads and transactions. Several servers can share the pool's database; see [SQL limitations](../sql.md#sql-limitations) for how concurrent mutations are isolated and retried. Booleans stay native PostgreSQL booleans. Choose column types that the driver returns as JavaScript strings, numbers, or booleans; other types need [custom mappings](custom.md#custom-sql-mappings).
 
 Your application owns the pool. On shutdown, stop its consumers, call `server.close()`, then call `pool.end()`. Tandem does not create tables or run migrations.

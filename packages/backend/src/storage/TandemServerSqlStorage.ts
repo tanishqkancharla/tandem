@@ -15,10 +15,12 @@ import type {
 	WriteOps,
 } from "tuple-database"
 import { getPrefixContainingBounds } from "tuple-database/helpers/sortedTupleArray.js"
-import type {
-	TandemClientTuple,
-	TandemBackendStorageApi,
-	TandemTuple,
+import {
+	TandemStorageConflictError,
+	type TandemClientTuple,
+	type TandemBackendStorageApi,
+	type TandemStorageTransactionOptions,
+	type TandemTuple,
 } from "./TandemBackendStorage.js"
 import {
 	appliedMigrationsQuery,
@@ -65,18 +67,33 @@ type TandemSqlSpace = {
 	decode: (row: TandemSqlRow) => KeyValuePair
 }
 
-export type TandemServerSqlStorageArgs<Schema extends AnySchema> = {
-	dialect: TandemSqlDialect
+export type TandemSqlExecution = {
 	query: (statement: TandemSqlStatement) => Promise<TandemSqlRow[]>
 	/** Execute all statements atomically, or reject without committing any. */
 	commit: (statements: readonly TandemSqlStatement[]) => Promise<void>
-} & (
-	| {
-			schema: RuntimeSchemaDefinition<Schema>
-			tables?: Partial<TandemSqlTables<Schema>>
-	  }
-	| { tables: TandemSqlTables<Schema>; schema?: never }
-)
+}
+
+export type TandemServerSqlStorageArgs<Schema extends AnySchema> =
+	TandemSqlExecution & {
+		dialect: TandemSqlDialect
+		/**
+		 * Runs fn in one interactive transaction at snapshot isolation or
+		 * stronger, where commit runs its statements without a transaction of
+		 * its own. Reject with TandemStorageConflictError when the database
+		 * aborts it for a concurrent write. Without it, writers must go through
+		 * one TandemBackend.
+		 */
+		transaction?: <T>(
+			fn: (execution: TandemSqlExecution) => Promise<T>,
+			options: TandemStorageTransactionOptions,
+		) => Promise<T>
+	} & (
+			| {
+					schema: RuntimeSchemaDefinition<Schema>
+					tables?: Partial<TandemSqlTables<Schema>>
+			  }
+			| { tables: TandemSqlTables<Schema>; schema?: never }
+		)
 
 class TandemSqlStorageError extends errore.createTaggedError({
 	name: "TandemSqlStorageError",
@@ -93,9 +110,9 @@ class TandemSqlSchemaError extends errore.createTaggedError({
  * Maps application records onto existing SQL tables, and stores each client's
  * last applied mutation in tandem_clients within the same commit, so retries
  * stay safe across restarts. Install Tandem's tables with migrate() or
- * tandemMigrations(dialect). The host owns the database connection and must
- * serialize writers through one TandemBackend. close() never closes the host's
- * database.
+ * tandemMigrations(dialect). The host owns the database connection. Without
+ * a transaction callback, writers must go through one TandemBackend. close()
+ * never closes the host's database.
  */
 export class TandemServerSqlStorage<
 	Schema extends AnySchema,
@@ -103,8 +120,12 @@ export class TandemServerSqlStorage<
 	private readonly dialect: TandemSqlDialect
 	private readonly compiler: Kysely<unknown>
 	private readonly spaces: TandemSqlSpace[]
-	private readonly query: TandemServerSqlStorageArgs<Schema>["query"]
-	private readonly commitSql: TandemServerSqlStorageArgs<Schema>["commit"]
+	private readonly query: TandemSqlExecution["query"]
+	private readonly commitSql: TandemSqlExecution["commit"]
+	readonly transaction?: <T>(
+		fn: (storage: TandemBackendStorageApi<Schema>) => Promise<T>,
+		options: TandemStorageTransactionOptions,
+	) => Promise<T>
 
 	constructor(args: TandemServerSqlStorageArgs<Schema>) {
 		this.dialect = args.dialect
@@ -154,9 +175,51 @@ export class TandemServerSqlStorage<
 		]
 		this.query = args.query
 		this.commitSql = args.commit
+		const transaction = args.transaction
+		if (transaction)
+			this.transaction = (fn, options) =>
+				transaction((execution) => {
+					// The transaction holds a connection, so a failure inside it
+					// cannot read migrations from the pool without risking a wait
+					// for itself; check them after it rolls back.
+					const fail = (operation: string, cause: unknown) =>
+						Promise.resolve(new TandemSqlStorageError({ operation, cause }))
+					return fn({
+						scan: (scanArgs = {}) => this.scanWith(execution, scanArgs, fail),
+						commit: (writes) => this.commitWith(execution, writes, fail),
+						close: () => Promise.resolve(),
+					})
+				}, options).catch(async (cause: unknown) => {
+					if (
+						!(cause instanceof Error) ||
+						errore.findCause(cause, TandemStorageConflictError) ||
+						!errore.findCause(cause, TandemSqlStorageError)
+					)
+						throw cause
+					const failure = await this.failure("run a transaction", cause)
+					throw failure instanceof TandemSqlSchemaError ? failure : cause
+				})
 	}
 
-	async scan(args: ScanStorageArgs = {}): Promise<TandemTuple<Schema>[]> {
+	scan(args: ScanStorageArgs = {}): Promise<TandemTuple<Schema>[]> {
+		return this.scanWith({ query: this.query }, args, (operation, cause) =>
+			this.failure(operation, cause),
+		)
+	}
+
+	commit(writes: WriteOps<TandemTuple<Schema>>): Promise<void> {
+		return this.commitWith(
+			{ commit: this.commitSql },
+			writes,
+			(operation, cause) => this.failure(operation, cause),
+		)
+	}
+
+	private async scanWith(
+		execution: Pick<TandemSqlExecution, "query">,
+		args: ScanStorageArgs,
+		fail: (operation: string, cause: unknown) => Promise<Error>,
+	): Promise<TandemTuple<Schema>[]> {
 		const prefix = getPrefixContainingBounds(args)
 		const memory = new InMemoryTupleStorage()
 		for (const space of this.spaces) {
@@ -178,9 +241,9 @@ export class TandemServerSqlStorage<
 				sql`select * from ${sql.id(space.table)} ${where}`.compile(
 					this.compiler,
 				)
-			const rows = await this.query(statement).catch((cause) =>
-				this.failure("read rows", cause),
-			)
+			const rows = await execution
+				.query(statement)
+				.catch((cause) => fail("read rows", cause))
 			if (rows instanceof Error) throw rows
 			const decoded = errore.try({
 				try: () => rows.map(space.decode),
@@ -195,13 +258,17 @@ export class TandemServerSqlStorage<
 		return memory.scan(args) as TandemTuple<Schema>[]
 	}
 
-	async commit(writes: WriteOps<TandemTuple<Schema>>): Promise<void> {
+	private async commitWith(
+		execution: Pick<TandemSqlExecution, "commit">,
+		writes: WriteOps<TandemTuple<Schema>>,
+		fail: (operation: string, cause: unknown) => Promise<Error>,
+	): Promise<void> {
 		const statements = this.statements(writes)
 		if (statements instanceof Error) throw statements
 		if (statements.length) {
-			const committed = await this.commitSql(statements).catch((cause) =>
-				this.failure("commit rows", cause),
-			)
+			const committed = await execution
+				.commit(statements)
+				.catch((cause) => fail("commit rows", cause))
 			if (committed instanceof Error) throw committed
 		}
 	}

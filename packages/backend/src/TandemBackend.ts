@@ -55,10 +55,11 @@ import {
 } from "./recordFingerprint.js"
 import { TandemBackendError } from "./TandemBackendError.js"
 import { TandemBackendTransaction } from "./TandemBackendTransaction.js"
-import type {
-	TandemClientTuple,
-	TandemTuple,
-	TandemBackendStorageApi,
+import {
+	TandemStorageConflictError,
+	type TandemClientTuple,
+	type TandemTuple,
+	type TandemBackendStorageApi,
 } from "./storage/TandemBackendStorage.js"
 
 export type TandemBackendArgs<
@@ -189,9 +190,23 @@ function reportEngineFailure(cause: unknown) {
 function rejectionMessage(error: unknown) {
 	return error instanceof Error ? error.message : String(error)
 }
-type CommitOptions =
-	| { operation: "commit" }
-	| { operation: "push"; clientId: ClientId }
+
+/** Attempts per mutation or pull before a conflict is returned to the caller. */
+const maxTransactionAttempts = 10
+
+type TupleClient<Schema extends AnySchema> = AsyncTupleDatabaseClient<
+	TandemTuple<Schema>
+>
+
+/**
+ * What one mutation's transaction did, for the work that must wait until it
+ * commits. `collections` is undefined when it wrote nothing.
+ */
+type AppliedMutation<Schema extends AnySchema> = {
+	collections?: CollectionName<Schema>[]
+	rejection?: MutationRejection
+	afterCommit?: () => unknown
+}
 
 function scanWindowRecordToKey<
 	Schema extends AnySchema,
@@ -309,7 +324,9 @@ export class TandemBackend<
 	private readonly subscriptions = new Set<() => void>()
 	private readonly views = new Map<ClientId, PullView<Schema>>()
 	private readonly engine?: TandemSyncEngineApi<Schema>
-	private readonly tupleDb: AsyncTupleDatabaseClient<TandemTuple<Schema>>
+	private readonly storage: TandemBackendStorageApi<Schema>
+	private readonly database: AsyncTupleDatabase
+	private readonly tupleDb: TupleClient<Schema>
 	private readonly rng?: RngApi
 	private readonly unsubscribeStorage?: () => void
 	// Identifies this instance's server-owned named mutations to their hooks.
@@ -319,7 +336,8 @@ export class TandemBackend<
 	private committing = false
 	private closed = false
 	// Tuple transactions batch writes but do not snapshot reads or serialize
-	// asynchronous storage commits. Order sync reads and commits here.
+	// asynchronous storage commits. Without storage transactions, order sync
+	// reads and commits here.
 	private queue: Promise<void> = Promise.resolve()
 
 	constructor(
@@ -338,11 +356,14 @@ export class TandemBackend<
 		) as unknown as MutateApi<Mutators>
 		this.rng = args.rng
 		this.instanceId = args.rng?.randomId() ?? crypto.randomUUID()
-		const database = new AsyncTupleDatabase(
+		this.storage = args.storage
+		this.database = new AsyncTupleDatabase(
 			tandemStorageToTupleDatabaseStorage(args.storage),
 			{ rng: args.rng },
 		)
-		this.tupleDb = new AsyncTupleDatabaseClient<TandemTuple<Schema>>(database)
+		this.tupleDb = new AsyncTupleDatabaseClient<TandemTuple<Schema>>(
+			this.database,
+		)
 		this.unsubscribeStorage = args.storage.subscribe?.(() => {
 			// This instance tells the engine about its own commits.
 			if (this.closed || this.committing) return
@@ -365,12 +386,18 @@ export class TandemBackend<
 		)
 	}
 
+	/**
+	 * Commits a transaction from transact(). Its reads were not isolated, so
+	 * server code that reads before it writes should use a registered mutator.
+	 */
 	commit(
 		transaction: TandemBackendTransaction<Schema, Relations>,
 	): Promise<void> {
-		return this.run(() =>
-			this.commitTransaction(transaction, { operation: "commit" }),
-		)
+		return this.run<void>(async () => {
+			const collections = await this.commitTransaction(transaction, "commit")
+			if (collections instanceof Error) return collections
+			await this.announce(collections, undefined)
+		})
 	}
 
 	private registered(
@@ -391,20 +418,24 @@ export class TandemBackend<
 	}
 
 	/** Run a registered named mutator for server-owned work such as a stream chunk. */
-	private runNamedMutator(name: string, input: Json): Promise<void> {
-		return this.run(async () => {
-			const definition = this.registered(name)
-			if (definition instanceof Error) return definition
-			if (!definition) return new Error(`Unknown mutator ${name}`)
-			const args = await validateMutatorArgs(name, definition.args, input)
-			if (args instanceof Error) return args
-			const transaction = this.transact()
-			const context: ServerMutatorContext = {
-				location: "server",
-				source: "server",
-				clientId: this.instanceId as unknown as ClientId,
-				mutationId: tag<MutationId>(++this.directMutationId),
-			}
+	private async runNamedMutator(name: string, input: Json): Promise<void> {
+		const definition = this.registered(name)
+		if (definition instanceof Error) throw definition
+		if (!definition) throw new Error(`Unknown mutator ${name}`)
+		const args = await validateMutatorArgs(name, definition.args, input)
+		if (args instanceof Error) throw args
+		// The instance ID keeps these unique across instances; a retry keeps both.
+		const context: ServerMutatorContext = {
+			location: "server",
+			source: "server",
+			clientId: this.instanceId as unknown as ClientId,
+			mutationId: tag<MutationId>(++this.directMutationId),
+		}
+		const collections = await this.atomically(async (db) => {
+			const transaction = new TandemBackendTransaction(
+				db.transact(this.rng?.randomId()),
+				this.relations,
+			)
 			const ran = await Promise.resolve()
 				.then(async () => {
 					const authorized = await definition.authorize?.(
@@ -422,13 +453,12 @@ export class TandemBackend<
 				await transaction.cancel()
 				return ran
 			}
-			const committed = await this.commitTransaction(transaction, {
-				operation: "commit",
-			})
-			if (committed instanceof Error) return committed
-			if (definition.afterCommit)
-				this.runEffect(() => definition.afterCommit!(args, context))
-		}).then(() => undefined)
+			return this.commitTransaction(transaction, "commit")
+		}, "commit")
+		if (collections instanceof Error) throw collections
+		await this.announce(collections, undefined)
+		if (definition.afterCommit)
+			this.runEffect(() => definition.afterCommit!(args, context))
 	}
 
 	/**
@@ -443,34 +473,117 @@ export class TandemBackend<
 		{ clientId, mutations }: Parameters<RemoteApi<Schema>["push"]>[0],
 		options: TandemBackendPushOptions<RequestContext> = {},
 	): ReturnType<RemoteApi<Schema>["push"]> =>
-		this.run(async () => {
-			const result = await this.applyPush(clientId, mutations, options)
-			if (result instanceof Error) {
-				return { error: "unavailable", message: result.message } as const
-			}
-			return result
-		})
+		this.applyPush(clientId, mutations, options).then((result) =>
+			result instanceof Error
+				? ({ error: "unavailable", message: result.message } as const)
+				: result,
+		)
 
 	pull: RemoteApi<Schema>["pull"] = (args) =>
-		this.run(async () => {
-			const result = await this.readPull(args)
-			if (result instanceof Error) {
-				return { error: "unavailable", message: result.message } as const
-			}
-			return result
-		})
+		this.readPull(args).then((result) =>
+			result instanceof Error
+				? ({ error: "unavailable", message: result.message } as const)
+				: result,
+		)
 
-	private run<T>(operation: () => Promise<T | TandemBackendError>): Promise<T> {
-		const result = this.queue.then(async () => {
-			const value = await operation()
+	private run<T>(operation: () => Promise<T | Error>): Promise<T> {
+		return this.queued(operation).then((value) => {
 			if (value instanceof Error) throw value
 			return value
 		})
+	}
+
+	private queued<T>(operation: () => Promise<T>): Promise<T> {
+		const result = this.queue.then(operation)
 		this.queue = result.then(
 			() => undefined,
 			() => undefined,
 		)
 		return result
+	}
+
+	/**
+	 * Runs work so its reads see one snapshot and its writes commit together.
+	 * With storage transactions, each attempt runs in its own transaction over
+	 * a fresh tuple database, and an attempt the database aborts for a
+	 * conflict runs again on fresh data. Without them, work runs in this
+	 * instance's queue. An error work returns rolls the attempt back and is
+	 * returned as is; other failures return as a TandemBackendError.
+	 */
+	private async atomically<Result>(
+		work: (db: TupleClient<Schema>) => Promise<Result>,
+		operation: "push" | "pull" | "commit",
+	): Promise<Result | TandemBackendError> {
+		if (!this.storage.transaction) return this.queued(() => work(this.tupleDb))
+		for (let attempt = 1; ; attempt++) {
+			const written: WriteOps[] = []
+			let failed: Result | undefined
+			const result = await this.storage
+				.transaction(
+					async (storage) => {
+						const tupleStorage = tandemStorageToTupleDatabaseStorage(storage)
+						const database = new AsyncTupleDatabase(
+							{
+								...tupleStorage,
+								commit: async (writes) => {
+									await tupleStorage.commit(writes)
+									written.push(writes)
+								},
+							},
+							{ rng: this.rng },
+						)
+						const value = await work(new AsyncTupleDatabaseClient(database))
+						if (!(value instanceof Error)) return value
+						failed = value
+						// Rejecting is how a storage transaction rolls back.
+						throw value
+					},
+					{ readOnly: operation === "pull" },
+				)
+				.catch((cause: unknown) =>
+					failed !== undefined && cause === failed
+						? failed
+						: new TandemBackendError({ operation, cause }),
+				)
+			if (!(result instanceof Error)) {
+				// Raw transactions from transact() check their reads against the
+				// shared database's log, so stale reads still fail to commit.
+				for (const writes of written)
+					for (const tuple of [
+						...(writes.set ?? []).map(({ key }) => key),
+						...(writes.remove ?? []),
+					])
+						this.database.log.write(undefined, tuple)
+				// Server subscriptions watch this instance's shared tuple database.
+				for (const writes of written)
+					await this.database.reactivity.emit(
+						this.database.reactivity.computeReactivityEmits(writes),
+						this.rng?.randomId() ?? crypto.randomUUID(),
+					)
+				return result
+			}
+			if (
+				attempt === maxTransactionAttempts ||
+				!errore.findCause(result, TandemStorageConflictError)
+			)
+				return result
+			// Immediate retries of writers to one hot row collide again; random
+			// waits that grow per attempt spread them out.
+			await new Promise((resolve) =>
+				setTimeout(resolve, Math.random() * 2 ** attempt),
+			)
+		}
+	}
+
+	/** Tells the engine about a commit, after it is durable. */
+	private async announce(
+		collections: CollectionName<Schema>[] | undefined,
+		pusher: ClientId | undefined,
+	) {
+		if (!collections) return
+		// The commit stands either way; a client that misses a poke catches up
+		// on its fallback pull.
+		await this.engine?.commit(collections, pusher).catch(reportEngineFailure)
 	}
 
 	async query<Query extends RelationalQuery<Schema, Relations>>(
@@ -561,65 +674,79 @@ export class TandemBackend<
 		| { ok: true; rejected?: MutationRejection[] }
 	> {
 		const rejected: MutationRejection[] = []
-		const accepted = () =>
-			({
-				ok: true,
-				...(rejected.length ? { rejected } : {}),
-			}) as const
 		for (const mutation of mutations) {
-			const lastMutationId = await this.readLastMutationId(clientId, "push")
-			if (lastMutationId instanceof Error) return lastMutationId
-			if (mutation.id <= lastMutationId) continue
-			if (mutation.id !== lastMutationId + 1) {
-				return {
-					error: "mutation-gap",
-					expectedMutationId: lastMutationId + 1,
-					receivedMutationId: mutation.id,
-				}
-			}
-			if (mutation.mutator) {
-				const outcome = await this.applyMutator(
-					clientId,
-					mutation.id,
-					mutation.mutator,
-					context,
-				)
-				if (outcome instanceof Error) return outcome
-				if (outcome) rejected.push(outcome)
-				continue
-			}
-			if (!allowOps) {
-				const outcome = await this.reject(
-					clientId,
-					mutation.id,
-					"This server accepts only named mutations",
-				)
-				if (outcome instanceof Error) return outcome
-				rejected.push(outcome)
-				continue
-			}
-
-			const { transaction, acknowledge } = this.pushTransaction(clientId)
-			for (const operation of mutation.ops) {
-				const staged = await applyMutationOperation(transaction, operation)
-				if (staged !== undefined) {
-					await transaction.cancel()
-					return staged
-				}
-			}
-			const acknowledged = acknowledge(mutation.id)
-			if (acknowledged instanceof Error) {
-				await transaction.cancel()
-				return acknowledged
-			}
-
-			const committed = await this.commitTransaction(transaction, {
-				operation: "push",
-				clientId,
-			})
-			if (committed instanceof Error) return committed
+			const applied = await this.atomically(
+				(db) => this.applyMutation(db, clientId, mutation, context, allowOps),
+				"push",
+			)
+			if (applied instanceof Error) return applied
+			if ("error" in applied) return applied
+			if (applied.rejection) rejected.push(applied.rejection)
+			await this.announce(applied.collections, clientId)
+			if (applied.afterCommit) this.runEffect(applied.afterCommit)
 		}
-		return accepted()
+		return { ok: true, ...(rejected.length ? { rejected } : {}) }
+	}
+
+	/**
+	 * Applies one mutation in db's transaction: reads the client's
+	 * acknowledgement, skips a mutation it already covers, and commits the
+	 * mutation's writes with the new acknowledgement.
+	 */
+	private async applyMutation(
+		db: TupleClient<Schema>,
+		clientId: ClientId,
+		mutation: Mutation<Schema>,
+		context: RequestContext | undefined,
+		allowOps: boolean,
+	): Promise<
+		| TandemBackendError
+		| RemoteInvalidRequestError
+		| RemoteMutationGapError
+		| AppliedMutation<Schema>
+	> {
+		const lastMutationId = await this.readLastMutationId(db, clientId, "push")
+		if (lastMutationId instanceof Error) return lastMutationId
+		if (mutation.id <= lastMutationId) return {}
+		if (mutation.id !== lastMutationId + 1) {
+			return {
+				error: "mutation-gap",
+				expectedMutationId: lastMutationId + 1,
+				receivedMutationId: mutation.id,
+			}
+		}
+		if (mutation.mutator)
+			return this.applyMutator(
+				db,
+				clientId,
+				mutation.id,
+				mutation.mutator,
+				context,
+			)
+		if (!allowOps)
+			return this.reject(
+				db,
+				clientId,
+				mutation.id,
+				"This server accepts only named mutations",
+			)
+
+		const { transaction, acknowledge } = this.pushTransaction(db, clientId)
+		for (const operation of mutation.ops) {
+			const staged = await applyMutationOperation(transaction, operation)
+			if (staged !== undefined) {
+				await transaction.cancel()
+				return staged
+			}
+		}
+		const acknowledged = acknowledge(mutation.id)
+		if (acknowledged instanceof Error) {
+			await transaction.cancel()
+			return acknowledged
+		}
+		const collections = await this.commitTransaction(transaction, "push")
+		if (collections instanceof Error) return collections
+		return { collections }
 	}
 
 	/**
@@ -628,25 +755,31 @@ export class TandemBackend<
 	 * a storage failure is returned as an error so the client retries.
 	 */
 	private async applyMutator(
+		db: TupleClient<Schema>,
 		clientId: ClientId,
 		mutationId: MutationId,
 		call: MutatorCall,
 		request: RequestContext | undefined,
-	): Promise<TandemBackendError | MutationRejection | undefined> {
+	): Promise<TandemBackendError | AppliedMutation<Schema>> {
 		const definition = this.registered(call.name, request)
 		if (definition instanceof Error)
-			return this.reject(clientId, mutationId, definition.message)
+			return this.reject(db, clientId, mutationId, definition.message)
 		if (!definition)
-			return this.reject(clientId, mutationId, `Unknown mutator ${call.name}`)
+			return this.reject(
+				db,
+				clientId,
+				mutationId,
+				`Unknown mutator ${call.name}`,
+			)
 		const args = await validateMutatorArgs(
 			call.name,
 			definition.args,
 			call.args,
 		)
 		if (args instanceof Error)
-			return this.reject(clientId, mutationId, args.message)
+			return this.reject(db, clientId, mutationId, args.message)
 
-		const { transaction, acknowledge } = this.pushTransaction(clientId)
+		const { transaction, acknowledge } = this.pushTransaction(db, clientId)
 		const context: ServerMutatorContext = {
 			location: "server",
 			source: "client",
@@ -676,45 +809,44 @@ export class TandemBackend<
 			const cause = ran instanceof MutatorRunError ? ran.cause : ran
 			if (isStorageFailure(cause))
 				return new TandemBackendError({ operation: "push", cause })
-			return this.reject(clientId, mutationId, rejectionMessage(cause))
+			return this.reject(db, clientId, mutationId, rejectionMessage(cause))
 		}
 		const acknowledged = acknowledge(mutationId)
 		if (acknowledged instanceof Error) {
 			await transaction.cancel()
 			return acknowledged
 		}
-		const committed = await this.commitTransaction(transaction, {
-			operation: "push",
-			clientId,
-		})
-		if (committed instanceof Error) return committed
-		if (definition.afterCommit)
-			this.runEffect(() => definition.afterCommit!(args, context))
+		const collections = await this.commitTransaction(transaction, "push")
+		if (collections instanceof Error) return collections
+		return {
+			collections,
+			...(definition.afterCommit && {
+				afterCommit: () => definition.afterCommit!(args, context),
+			}),
+		}
 	}
 
 	/** Acknowledges a mutation without applying it, so it never blocks the client. */
 	private async reject(
+		db: TupleClient<Schema>,
 		clientId: ClientId,
 		mutationId: MutationId,
 		message: string,
-	): Promise<TandemBackendError | MutationRejection> {
-		const { transaction, acknowledge } = this.pushTransaction(clientId)
+	): Promise<TandemBackendError | AppliedMutation<Schema>> {
+		const { transaction, acknowledge } = this.pushTransaction(db, clientId)
 		const acknowledged = acknowledge(mutationId)
 		if (acknowledged instanceof Error) {
 			await transaction.cancel()
 			return acknowledged
 		}
 		// The pusher is poked even without record changes, so it pulls the rollback.
-		const committed = await this.commitTransaction(transaction, {
-			operation: "push",
-			clientId,
-		})
-		if (committed instanceof Error) return committed
-		return { id: mutationId, message }
+		const collections = await this.commitTransaction(transaction, "push")
+		if (collections instanceof Error) return collections
+		return { collections, rejection: { id: mutationId, message } }
 	}
 
-	private pushTransaction(clientId: ClientId) {
-		const tupleTx = this.tupleDb.transact(this.rng?.randomId())
+	private pushTransaction(db: TupleClient<Schema>, clientId: ClientId) {
+		const tupleTx = db.transact(this.rng?.randomId())
 		const transaction = new TandemBackendTransaction(tupleTx, this.relations)
 		// Narrow before selecting the namespace: tuple-database cannot resolve
 		// subspace types through the generic application-record union.
@@ -742,11 +874,12 @@ export class TandemBackend<
 	}
 
 	private async readLastMutationId(
+		db: TupleClient<Schema>,
 		clientId: ClientId,
 		operation: "push" | "pull",
 	) {
 		const metadata = (
-			this.tupleDb as unknown as AsyncTupleDatabaseClient<TandemClientTuple>
+			db as unknown as AsyncTupleDatabaseClient<TandemClientTuple>
 		).subspace(["client"])
 		const client = await metadata
 			.get([clientId])
@@ -767,23 +900,38 @@ export class TandemBackend<
 				error: "invalid-request",
 				message: "Scan window must be serializable",
 			}
-		const lastMutationId = await this.readLastMutationId(clientId, "pull")
-		if (lastMutationId instanceof Error) return lastMutationId
+		// The acknowledgement and records come from one snapshot, so a pull
+		// never sees a mutation's acknowledgement without its writes.
+		const read = await this.atomically(async (db) => {
+			// Before the first read, which takes the snapshot, so a commit the
+			// snapshot misses still pokes the client for its new window.
+			const told = await this.engine
+				?.setWindow(clientId, scanWindow)
+				.catch((cause) => new TandemBackendError({ operation: "pull", cause }))
+			if (told instanceof Error) return told
+			const lastMutationId = await this.readLastMutationId(db, clientId, "pull")
+			if (lastMutationId instanceof Error) return lastMutationId
+			const records = await executeScanWindowAsync<Schema, Relations>(
+				db as unknown as AsyncTupleDatabaseClient<SchemaToTupleSchema<Schema>>,
+				this.relations,
+				scanWindow,
+			).catch((cause) => new TandemBackendError({ operation: "pull", cause }))
+			if (records instanceof InvalidScanWindowError) return records
+			if (records instanceof Error) return records
+			return { lastMutationId, records }
+		}, "pull")
+		if (read instanceof InvalidScanWindowError)
+			return { error: "invalid-request", message: read.message }
+		if (read instanceof Error) return read
+		const { lastMutationId, records } = read
 
+		// Views are a cache keyed by cookie: a cookie this instance did not
+		// issue, as after a pull to another instance, gets every record.
 		const current = this.views.get(clientId)
 		const previous =
 			cookie !== undefined && cookie === current?.cookie
 				? current.records
 				: undefined
-		const records = await executeScanWindowAsync<Schema, Relations>(
-			this.recordDb,
-			this.relations,
-			scanWindow,
-		).catch((cause) => new TandemBackendError({ operation: "pull", cause }))
-		if (records instanceof InvalidScanWindowError) {
-			return { error: "invalid-request", message: records.message }
-		}
-		if (records instanceof Error) return records
 		const view = new Map<string, ViewRecord<Schema>>()
 		const set: typeof records = []
 		for (const record of records) {
@@ -800,11 +948,6 @@ export class TandemBackend<
 			: []
 		const nextCookie = tag<Cookie>(this.rng?.randomId() ?? crypto.randomUUID())
 		this.views.set(clientId, { cookie: nextCookie, records: view })
-		// Still in the run queue, so no commit lands between the read and this.
-		const told = await this.engine
-			?.setWindow(clientId, scanWindow)
-			.catch((cause) => new TandemBackendError({ operation: "pull", cause }))
-		if (told instanceof Error) return told
 
 		return {
 			cookie: nextCookie,
@@ -813,10 +956,15 @@ export class TandemBackend<
 		}
 	}
 
+	/**
+	 * Commits a tuple transaction and returns the collections it wrote, or
+	 * undefined when it wrote nothing. The caller announces the commit once
+	 * the storage transaction around it, if any, has committed.
+	 */
 	private async commitTransaction(
 		transaction: TandemBackendTransaction<Schema, Relations>,
-		options: CommitOptions,
-	): Promise<TandemBackendError | undefined> {
+		operation: "push" | "commit",
+	): Promise<TandemBackendError | CollectionName<Schema>[] | undefined> {
 		const writes = transaction.recordWrites()
 		this.committing = true
 		const hasWrites = await transaction
@@ -824,27 +972,16 @@ export class TandemBackend<
 			.finally(() => {
 				this.committing = false
 			})
-			.catch(
-				(cause) =>
-					new TandemBackendError({ operation: options.operation, cause }),
-			)
+			.catch((cause) => new TandemBackendError({ operation, cause }))
 		if (hasWrites instanceof Error) return hasWrites
 		if (!hasWrites) return
 
-		const collections = [
+		return [
 			...new Set(
 				[...writes.set.map(({ key }) => key), ...writes.remove].map(
 					(key) => key[1] as CollectionName<Schema>,
 				),
 			),
 		]
-		// The commit stands either way; a client that misses a poke catches up
-		// on its fallback pull.
-		await this.engine
-			?.commit(
-				collections,
-				options.operation === "push" ? options.clientId : undefined,
-			)
-			.catch(reportEngineFailure)
 	}
 }

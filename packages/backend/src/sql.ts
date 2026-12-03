@@ -10,6 +10,7 @@ export {
 	TandemServerSqlStorage,
 	type TandemServerSqlStorageArgs,
 	type TandemSqlDialect,
+	type TandemSqlExecution,
 	type TandemSqlRow,
 	type TandemSqlStatement,
 	type TandemSqlTable,

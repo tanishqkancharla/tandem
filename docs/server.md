@@ -151,7 +151,7 @@ await server.commit(tx)
 
 ### Append text
 
-Define a shared named mutator that reads the record and writes its extended value. The client runs it optimistically; the server runs the same code in its serialized mutation queue.
+Define a shared named mutator that reads the record and writes its extended value. The client runs it optimistically; the server runs the same code in a transaction, or in its serialized mutation queue when storage has no transactions.
 
 ```ts
 const appendReply = defineMutator(schema, {
@@ -163,7 +163,7 @@ const appendReply = defineMutator(schema, {
 })
 ```
 
-A missing record stays missing. A nullable string field can use `(message.note ?? "") + text`. The app's argument schema should reject malformed text. Concurrent named calls each read the latest committed value in the server queue. A raw transaction whose read went stale fails to commit instead, and you must retry it.
+A missing record stays missing. A nullable string field can use `(message.note ?? "") + text`. The app's argument schema should reject malformed text. Concurrent named calls each read the latest committed value: the server queue runs them in order, and SQL storage reruns a call whose transaction conflicted. A raw transaction whose read went stale fails to commit instead, and you must retry it; across servers sharing a database it is not checked at all.
 
 Each commit pokes the record's viewers, and their pulls fetch the extended record. Pending client mutations replay their recorded set operations during rebase, so an optimistic append may briefly cover newer server text until its confirming pull. The server's named mutation result is authoritative.
 
@@ -198,6 +198,11 @@ interface TandemBackendStorageApi<Schema> {
 	scan(args?: ScanStorageArgs): Promise<TandemTuple<Schema>[]>
 	commit(writes: WriteOps<TandemTuple<Schema>>): Promise<void>
 	close(): Promise<void>
+	// Optional: run fn in one interactive transaction, so several servers can share the database.
+	transaction?<T>(
+		fn: (storage: TandemBackendStorageApi<Schema>) => Promise<T>,
+		options: { readOnly: boolean },
+	): Promise<T>
 	// Optional: report external writes. Returns a synchronous unsubscribe.
 	subscribe?(onChange: () => void): () => void
 }
@@ -211,6 +216,7 @@ Tandem does not create or migrate application tables. See [Schema changes and cl
 
 ## Limitations
 
-- Records and acknowledged mutation IDs persist when the storage adapter persists them. The JSON-file and SQL adapters store both. Cookies and client scan windows live in the server process and reset on restart.
+- Records and acknowledged mutation IDs persist when the storage adapter persists them. The JSON-file and SQL adapters store both. Cookies and client scan windows live in the server process and reset on restart; a pull with a cookie this process did not issue, such as one served earlier by another server, gets every record.
+- Several servers can share a PostgreSQL or MySQL database; see [SQL limitations](sql.md#sql-limitations). `server.subscribe` sees only commits made through its own server.
 - Pokes come from the `TandemServer` instance that committed the write, or from storage `subscribe` notifications. Writes made by other processes or directly to the database do not poke clients unless storage reports them. Event streams connected to another process miss those pokes and rely on the client's fallback pull. A storage notification pokes every connected client. The server ignores notifications that arrive while it commits its own write, so an external write reported in that window pokes no one; clients see it on their next pull.
 - The server has no built-in identity or read permission system. Named mutations support `authorize` hooks, but raw operations bypass them. Authenticate and authorize `push`, `pull`, and `connect` in your transport, including the event stream route. Close all affected connections when access ends, so revoked clients stop receiving pokes. See [Permissions](permissions.md).
