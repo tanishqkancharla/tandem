@@ -20,7 +20,7 @@ export class TandemServerMysqlStorage<
 		super({
 			schema: args.schema,
 			dialect: "mysql",
-			...kyselyToTandemSqlExecution(database),
+			...kyselyToTandemSqlExecution(database, "mysql"),
 		})
 	}
 }

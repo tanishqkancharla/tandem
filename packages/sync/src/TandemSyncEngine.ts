@@ -91,7 +91,7 @@ export class TandemSyncEngine<
 		const client = this.clients.get(clientId)
 		if (!client) return Promise.resolve()
 		const dependencies = scanWindowDependencies(window, this.relations)
-		// The backend rejects invalid windows before they get here; an unknown
+		// The backend sets the window before its pull validates it; an invalid
 		// window pokes on every commit, as before a client's first pull.
 		client.dependencies =
 			dependencies instanceof Error ? undefined : dependencies

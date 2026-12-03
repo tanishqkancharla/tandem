@@ -20,7 +20,7 @@ export class TandemServerPostgresStorage<
 		super({
 			schema: args.schema,
 			dialect: "postgres",
-			...kyselyToTandemSqlExecution(database),
+			...kyselyToTandemSqlExecution(database, "postgres"),
 		})
 	}
 }

@@ -43,7 +43,7 @@ const storage = new TandemServerSqlStorage<{ tasks: Task }>({
 })
 ```
 
-Here `dialect` selects `sqlite`, `postgres`, or `mysql` syntax. `query` returns rows, and `commit` must execute every statement atomically or reject with the whole batch rolled back. Pass parameters to the driver's binding API, never interpolate them into SQL strings. Kysely compiles the statements; these callbacks own execution.
+Here `dialect` selects `sqlite`, `postgres`, or `mysql` syntax. `query` returns rows, and `commit` must execute every statement atomically or reject with the whole batch rolled back. An optional `transaction(fn, { readOnly })` lets several servers share the database: open an interactive transaction, call `fn` with `query` and `commit` that run inside it, and reject with `TandemStorageConflictError` when the database aborts it for a concurrent write. Pass parameters to the driver's binding API, never interpolate them into SQL strings. Kysely compiles the statements; these callbacks own execution.
 
 `encode` returns mapped column values. `decode` returns a complete record, including its ID. For compound IDs, list primary-key columns in the same order as the ID parts. You can also pass `schema` and provide `tables` overrides only for collections that need custom mappings.
 
@@ -55,12 +55,13 @@ The built-in SQL adapter's [limitations](../sql.md#sql-limitations) apply to cus
 
 `TandemServer` accepts a `TandemBackendStorageApi<Schema>` with these methods:
 
-| Method                | Contract                                                                                            |
-| --------------------- | --------------------------------------------------------------------------------------------------- |
-| `scan(args?)`         | Read stored tuples within the tuple-database scan bounds.                                           |
-| `commit(writes)`      | Apply the whole write batch atomically, including record changes and mutation acknowledgements.     |
-| `close()`             | Release resources owned by the adapter.                                                             |
-| `subscribe(onChange)` | Optional: notify after external changes become readable; return a synchronous unsubscribe function. |
+| Method                     | Contract                                                                                                                                                                                                                                                                                                             |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `scan(args?)`              | Read stored tuples within the tuple-database scan bounds.                                                                                                                                                                                                                                                            |
+| `commit(writes)`           | Apply the whole write batch atomically, including record changes and mutation acknowledgements.                                                                                                                                                                                                                      |
+| `close()`                  | Release resources owned by the adapter.                                                                                                                                                                                                                                                                              |
+| `transaction(fn, options)` | Optional: run `fn` in one interactive transaction at snapshot isolation or stronger, against storage whose `scan` and `commit` use that transaction. Reject with `TandemStorageConflictError` when the database aborts it for a concurrent write; Tandem reruns the work. Without it, run writes through one server. |
+| `subscribe(onChange)`      | Optional: notify after external changes become readable; return a synchronous unsubscribe function.                                                                                                                                                                                                                  |
 
 The tuple union includes application records and per-client mutation acknowledgements. Persist both if accepted mutations must not run again after a restart. Use the exported `TandemTuple` and `TandemBackendStorageApi` types from `@tanishqkancharla/tandem-server` rather than defining a second tuple format.
 

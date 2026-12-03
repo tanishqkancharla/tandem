@@ -1,5 +1,6 @@
 import {
 	collection,
+	defineMutators,
 	defineSchema,
 	t,
 	tag,
@@ -13,7 +14,7 @@ import { Miniflare } from "miniflare"
 import mysql from "mysql2"
 import pg from "pg"
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest"
-import { TandemServer } from "../src/index.js"
+import { TandemBackend, TandemServer } from "../src/index.js"
 import {
 	TandemServerD1Storage,
 	TandemServerMysqlStorage,
@@ -31,8 +32,35 @@ const schema = defineSchema({
 	}),
 })
 type Schema = SchemaFromCollections<typeof schema.collections>
+
+/** Reads the shared task before writing it, so a stale read loses text. */
+const mutators = defineMutators(schema, {
+	append: {
+		args: (input: unknown) => input as { text: string },
+		run: async (tx, { text }) => {
+			const task = await tx.get("tasks", "shared")
+			tx.set("tasks", {
+				id: "shared",
+				text: (task?.text ?? "") + text,
+				done: false,
+				score: 0,
+			})
+		},
+	},
+})
+
+const appendMutation = (text: string) => ({
+	id: tag<MutationId>(1),
+	ops: [],
+	mutator: { name: "append", args: { text } },
+})
 type Database = {
 	storage: () => TandemServerSqlStorage<Schema>
+	/** Storage over its own one-connection pool, as in a separate process. */
+	pooledStorage: () => {
+		storage: TandemServerSqlStorage<Schema>
+		close: () => Promise<void>
+	}
 	query: (sql: string) => Promise<TandemSqlRow[]>
 	close: () => Promise<void>
 }
@@ -50,6 +78,10 @@ async function database(
 		const db = await runtime.getD1Database("DB")
 		return {
 			storage: () => new TandemServerD1Storage({ schema, database: db }),
+			pooledStorage: () => ({
+				storage: new TandemServerD1Storage({ schema, database: db }),
+				close: () => Promise.resolve(),
+			}),
 			query: async (sql) => (await db.prepare(sql).all()).results,
 			close: () => runtime.dispose(),
 		}
@@ -60,6 +92,16 @@ async function database(
 		})
 		return {
 			storage: () => new TandemServerPostgresStorage({ schema, database: db }),
+			pooledStorage: () => {
+				const pool = new pg.Pool({
+					connectionString: process.env.TANDEM_POSTGRES_URL,
+					max: 1,
+				})
+				return {
+					storage: new TandemServerPostgresStorage({ schema, database: pool }),
+					close: () => pool.end(),
+				}
+			},
 			query: async (sql) => (await db.query(sql)).rows,
 			close: () => db.end(),
 		}
@@ -67,6 +109,16 @@ async function database(
 	const db = mysql.createPool(process.env.TANDEM_MYSQL_URL!)
 	return {
 		storage: () => new TandemServerMysqlStorage({ schema, database: db }),
+		pooledStorage: () => {
+			const pool = mysql.createPool({
+				uri: process.env.TANDEM_MYSQL_URL!,
+				connectionLimit: 1,
+			})
+			return {
+				storage: new TandemServerMysqlStorage({ schema, database: pool }),
+				close: () => pool.promise().end(),
+			}
+		},
 		query: async (sql) => (await db.promise().query(sql))[0] as TandemSqlRow[],
 		close: () => db.promise().end(),
 	}
@@ -150,6 +202,239 @@ for (const dialect of ["d1", "postgres", "mysql"] as const) {
 			remove.remove("tasks", "existing")
 			await reopened.commit(remove)
 			expect(await db.query("select * from tasks")).toEqual([])
+		})
+
+		// D1 has no interactive transactions, so its writers share one backend.
+		describe.skipIf(dialect === "d1")("backends sharing the database", () => {
+			const backend = () =>
+				new TandemBackend({
+					schema,
+					relations: {},
+					storage: db.storage(),
+					mutators,
+				})
+			const pooledBackend = (cleanup: errore.AsyncDisposableStack) => {
+				const { storage, close } = db.pooledStorage()
+				const each = new TandemBackend({
+					schema,
+					relations: {},
+					storage,
+					mutators,
+				})
+				cleanup.defer(close)
+				cleanup.defer(() => each.close())
+				return each
+			}
+
+			test("apply concurrent appends to one row without losing any", async () => {
+				await using cleanup = new errore.AsyncDisposableStack()
+				cleanup.defer(() => server.close())
+				// One connection each: a transaction that needed a second
+				// connection to report its failure would wait forever.
+				const backends = [1, 2, 3].map(() => pooledBackend(cleanup))
+				const letters = [..."abcdefghijklmnopqrstuvwxyz0123"]
+
+				const results = await Promise.all(
+					letters.map((letter, index) =>
+						backends[index % backends.length].push({
+							clientId: tag<ClientId>(`client-${letter}`),
+							mutations: [appendMutation(letter)],
+						}),
+					),
+				)
+
+				expect(results).toEqual(letters.map(() => ({ ok: true })))
+				const [row] = await db.query("select text from tasks")
+				expect([...(row.text as string)].sort()).toEqual(letters.sort())
+			})
+
+			test("apply a mutation retried on two backends once", async () => {
+				await using cleanup = new errore.AsyncDisposableStack()
+				cleanup.defer(() => server.close())
+				const backends = [backend(), backend()]
+				for (const each of backends) cleanup.defer(() => each.close())
+				const request = {
+					clientId: tag<ClientId>("retrying"),
+					mutations: [appendMutation("x")],
+				}
+
+				const results = await Promise.all(
+					backends.map((each) => each.push(request)),
+				)
+
+				expect(results).toEqual([{ ok: true }, { ok: true }])
+				expect(await db.query("select text from tasks")).toEqual([
+					{ text: "x" },
+				])
+			})
+
+			test("give a fresh backend per request the same state as one backend", async () => {
+				await using cleanup = new errore.AsyncDisposableStack()
+				cleanup.defer(() => server.close())
+				const clientId = tag<ClientId>("stateless")
+				const request = async <T>(
+					run: (each: TandemBackend<Schema, {}, typeof mutators>) => Promise<T>,
+				) => {
+					const each = backend()
+					const result = await run(each)
+					await each.close()
+					return result
+				}
+
+				for (const [index, text] of ["a", "b", "c"].entries())
+					await request((each) =>
+						each.push({
+							clientId,
+							mutations: [
+								{ ...appendMutation(text), id: tag<MutationId>(index + 1) },
+							],
+						}),
+					)
+				const retried = await request((each) =>
+					each.push({ clientId, mutations: [appendMutation("a")] }),
+				)
+				const pulled = await request((each) =>
+					each.pull({ clientId, scanWindow: [{ collection: "tasks" }] }),
+				)
+
+				expect(retried).toEqual({ ok: true })
+				expect(pulled).toMatchObject({
+					lastMutationId: 3,
+					patch: {
+						reset: true,
+						set: [
+							{ collection: "tasks", value: { id: "shared", text: "abc" } },
+						],
+					},
+				})
+			})
+
+			test("return a failed write inside a transaction as unavailable on a one-connection pool", async () => {
+				await using cleanup = new errore.AsyncDisposableStack()
+				cleanup.defer(() => server.close())
+				const each = pooledBackend(cleanup)
+
+				const result = await each.push(
+					{
+						clientId: tag<ClientId>("forbidden"),
+						mutations: [
+							{
+								id: tag<MutationId>(1),
+								ops: [
+									{
+										type: "set",
+										collection: "tasks",
+										value: {
+											id: "t",
+											text: "forbidden",
+											done: false,
+											score: 0,
+										},
+									},
+								],
+							},
+						],
+					},
+					{ allowOps: true },
+				)
+
+				expect(result).toMatchObject({ error: "unavailable" })
+				expect(await db.query("select * from tasks")).toEqual([])
+			})
+
+			test("reject a server transaction whose read a push made stale", async () => {
+				await using cleanup = new errore.AsyncDisposableStack()
+				cleanup.defer(() => server.close())
+				const each = backend()
+				cleanup.defer(() => each.close())
+				await each.push({
+					clientId: tag<ClientId>("seed"),
+					mutations: [appendMutation("s")],
+				})
+
+				const raw = each.transact()
+				const task = await raw.get("tasks", "shared")
+				const pushed = await each.push({
+					clientId: tag<ClientId>("pusher"),
+					mutations: [appendMutation("P")],
+				})
+				raw.set("tasks", { ...task!, text: `${task!.text}R` })
+				const committed = await each.commit(raw).catch((error) => error)
+
+				expect(pushed).toEqual({ ok: true })
+				expect(committed).toBeInstanceOf(Error)
+				expect(await db.query("select text from tasks")).toEqual([
+					{ text: "sP" },
+				])
+			})
+
+			test("pull an acknowledgement and its writes from one snapshot", async () => {
+				await using cleanup = new errore.AsyncDisposableStack()
+				cleanup.defer(() => server.close())
+				const [writer, reader] = [backend(), backend()]
+				cleanup.defer(() => writer.close())
+				cleanup.defer(() => reader.close())
+				const clientId = tag<ClientId>("writer")
+				const count = 40
+				let writing = true
+				const pushed: unknown[] = []
+				const pushes = (async () => {
+					for (let id = 1; id <= count; id++)
+						pushed.push(
+							await writer.push(
+								{
+									clientId,
+									mutations: [
+										{
+											id: tag<MutationId>(id),
+											ops: [
+												{
+													type: "set",
+													collection: "tasks",
+													value: {
+														id: `t${id}`,
+														text: "x",
+														done: false,
+														score: id,
+													},
+												},
+											],
+										},
+									],
+								},
+								{ allowOps: true },
+							),
+						)
+					writing = false
+				})()
+
+				const torn: string[] = []
+				let pulls = 0
+				while (writing) {
+					const pulled = await reader.pull({
+						clientId,
+						scanWindow: [{ collection: "tasks" }],
+					})
+					if ("error" in pulled) throw new Error(pulled.message)
+					pulls += 1
+					// Only this client writes, so the records are exactly its
+					// acknowledged mutations.
+					const ids = (pulled.patch.set ?? [])
+						.map(({ value }) => value.score)
+						.sort((a, b) => a - b)
+					const expected = Array.from(
+						{ length: pulled.lastMutationId },
+						(_, i) => i + 1,
+					)
+					if (JSON.stringify(ids) !== JSON.stringify(expected))
+						torn.push(`ack ${pulled.lastMutationId}, records ${ids.join(",")}`)
+				}
+				await pushes
+
+				expect(pushed).toEqual(Array(count).fill({ ok: true }))
+				expect(pulls).toBeGreaterThan(5)
+				expect(torn).toEqual([])
+			})
 		})
 
 		test("rolls back failed writes and retries the same mutation atomically", async () => {

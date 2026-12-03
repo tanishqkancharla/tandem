@@ -35,6 +35,6 @@ const storage = new TandemServerMysqlStorage({ schema, database: pool })
 const server = new TandemServer({ schema, relations: {}, storage })
 ```
 
-The adapter uses Kysely's MySQL driver for reads and transactions and encodes booleans as `0`/`1`. Other value types need [custom mappings](custom.md#custom-sql-mappings). If differently cased string IDs are distinct in your app, use a primary-key collation that preserves that distinction.
+The adapter uses Kysely's MySQL driver for reads and transactions and encodes booleans as `0`/`1`. Several servers can share the pool's database; see [SQL limitations](../sql.md#sql-limitations) for how concurrent mutations are isolated and retried. Other value types need [custom mappings](custom.md#custom-sql-mappings). If differently cased string IDs are distinct in your app, use a primary-key collation that preserves that distinction.
 
 Your application owns the pool. Close it after stopping consumers and calling `server.close()`. Tandem does not create tables or run migrations.
