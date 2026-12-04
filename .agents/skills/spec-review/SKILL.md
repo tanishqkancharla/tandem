@@ -1,13 +1,13 @@
 ---
 name: spec-review
-description: Review a spec for under-specified areas, bugs, and adherence to the generate-spec skill. Use when asked to review, critique, or check a spec.
+description: Review a spec for under-specified areas, bugs, and adherence to the generate-diffmap skill. Use when asked to review, critique, or check a spec.
 ---
 
 Review the spec the user points you to. Follow these steps in order.
 
-## Step 1: Read the spec and the generate-spec skill
+## Step 1: Read the spec and the generate-diffmap skill
 
-Read the spec file the user references. Then read `.agents/skills/generate-spec/SKILL.md` to understand the requirements specs must meet.
+Read the spec file the user references. Then read `.agents/skills/generate-diffmap/SKILL.md` to understand the requirements specs must meet.
 
 ## Step 2: Research the codebase
 
@@ -47,16 +47,18 @@ Do **not** flag:
 - Test assertion details — the test runner catches these
 - Wiring specifics that are obvious from context (e.g., "this function isn't exported yet" — that's an implementation detail, not a spec concern)
 
-### Adherence to generate-spec skill
+### Adherence to generate-diffmap skill
 
-Check whether the spec follows the structure and principles in `generate-spec/SKILL.md`:
+Check whether the spec follows the structure and principles in `generate-diffmap/SKILL.md`:
 
-- Does it have all required sections (problem overview, solution overview, goals, non-goals, important files, implementation)?
-- Is each phase commit-sized (under 100 lines of change)?
-- Does each phase have success criteria that verify the thing most likely to go wrong?
+- Does it have the required sections (problem overview, solution overview, goals, non-goals, implementation phases, references)?
+- Is each phase small enough to commit independently?
+- Does each phase start with Today and Proposed and explain its work through prose and relevant visuals?
+- Do phase headings distinguish planned, in-progress, and completed work?
+- Do completed phases embed real Git patches with valid old/new source references?
+- Does each phase explain how its outcome is verified without ending in a task list?
 - Does the spec avoid speccing extensibility, abstraction layers, or polish that nobody asked for?
 - Are there phases that are pure setup or refactoring with no user-facing progress?
-- Is the sanity checklist present and correct?
 - Does the spec represent the simplest version that works end-to-end?
 
 Do **not** check whether guiding questions were asked — the reviewer does not have context about the conversation that produced the spec. Assume all decisions in the spec were intentional.
@@ -78,7 +80,7 @@ Use this format:
 
 ## Adherence
 
-- [Finding referencing specific generate-spec requirement]
+- [Finding referencing specific generate-diffmap requirement]
 
 ## Verdict
 
@@ -90,7 +92,7 @@ If a category has no findings, write "None" under it.
 ## Principles
 
 - **Review the plan, not the implementation.** A spec is a design document, not a line-by-line coding guide. Don't flag things that tooling (typechecker, linter, test runner) will catch during implementation. Focus on decisions that, if wrong, would waste significant time or produce incorrect behavior.
-- Be specific. Every finding must reference a spec section and a source file or generate-spec requirement.
-- Be conservative. Only flag things that would cause an implementer to go down the wrong path, produce a design-level bug, or violate an explicit generate-spec rule.
+- Be specific. Every finding must reference a spec section and a source file or generate-diffmap requirement.
+- Be conservative. Only flag things that would cause an implementer to go down the wrong path, produce a design-level bug, or violate an explicit generate-diffmap rule.
 - Do not suggest scope additions. The goal is to find holes in the existing scope, not to expand it.
-- Do not comment on writing style or formatting unless it violates generate-spec structure requirements.
+- Do not comment on writing style or formatting unless it violates generate-diffmap structure requirements.

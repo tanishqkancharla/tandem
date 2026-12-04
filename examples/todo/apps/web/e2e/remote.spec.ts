@@ -1,4 +1,5 @@
-import { expect, test } from "@playwright/test"
+import { expect } from "@playwright/test"
+import { test } from "./fixtures.js"
 
 test("HTTP remote returns typed gaps and recovers with consecutive mutations", async ({
 	page,
