@@ -19,12 +19,12 @@ Every field `TandemServer` kept in memory before this plan, and the phase that r
 | SQL client acks (`InMemoryTupleStorage` in SQL storage) | A retry on another instance applies the mutation twice | [Phase 1](01-phase-1-durable-acks.md): `tandem_clients` |
 | `instanceId`, `commitCount`, `lastWrites`, live buffers | Revisions and appends only make sense inside one process | [Phase 2](02-phase-2-dataless-pokes.md): deleted |
 | Connections, read dependencies, whom to poke (`syncClients`) | Only the instance holding a connection can poke it | [Phase 3](03-phase-3-split.md): moved to `TandemSyncEngine` |
-| Each client's cookie and view (`views`) | A pull on another instance cannot diff | Kept as a cache keyed by cookie: a pull whose cookie this instance did not issue gets a full snapshot (`reset`); storing views is [deferred](06-deferred.md#persist-views) |
+| Each client's cookie and view (`views`) | A pull on another instance cannot diff | Kept as a cache keyed by cookie: a pull whose cookie this instance did not issue gets a full snapshot (`reset`); storing views is [deferred](09-deferred.md#persist-views) |
 | Run queue (`run`) | Two instances run mutators at once and lose updates | This phase: snapshot-isolation transactions, retried on conflict |
 | Separate reads of acks and records | A pull during a push can see the ack without the writes | This phase: one snapshot read per pull |
 | `directMutationId` for server-owned mutations | Two instances count from 0 | Unchanged: the counter is paired with a random per-instance `clientId`, so the pair `afterCommit` sees never repeats |
 
-`subscribe` (server-side reactive queries) stays, but it only sees commits made through its own instance, and its docs say so. The engine is not stateless; [Phase 5](05-phase-5-remote-engine.md) runs it in a long-lived process. Pulls that land on a different instance than the last one cost a full snapshot; when that is measured as too large, it is the trigger for [persisting views](06-deferred.md#persist-views).
+`subscribe` (server-side reactive queries) stays in this phase, but it only sees commits made through its own instance, and its docs say so; [Phase 5](05-phase-5-backend-cleanup.md) removes it. The engine is not stateless; [Phase 8](08-phase-8-hosted-engine.md) hosts it as its own service. Pulls that land on a different instance than the last one cost a full snapshot; when that is measured as too large, it is the trigger for [persisting views](09-deferred.md#persist-views).
 
 ## Conflicting writes across instances
 
@@ -78,7 +78,7 @@ interface TandemBackendStorageApi<Schema> {
 
 A retried mutator runs again from the start, so it must not have effects outside its transaction; `afterCommit` hooks and pokes run only after the commit that succeeds. Server-owned mutations (`backend.mutate`) use the same transaction and retry; a retry keeps their mutation ID. Storage without `transaction`, such as the JSON file, keeps the run queue and needs one process for its data, as today.
 
-`transaction` must be interactive: the mutator reads, decides, and writes while the transaction stays open. Postgres (including Neon's WebSocket `Pool`), MySQL, and libSQL support that. D1 and Neon's HTTP `neon()` driver do not; they only commit a batch whose statements are all known before it is sent ([D1 `batch()`](https://developers.cloudflare.com/d1/worker-api/d1-database), [Neon HTTP transactions](https://neon.com/docs/serverless/serverless-driver)). Their adapters leave `transaction` out, so they stay one process per database, and [D1 behind stateless Workers](06-deferred.md#d1-behind-stateless-workers) is deferred.
+`transaction` must be interactive: the mutator reads, decides, and writes while the transaction stays open. Postgres (including Neon's WebSocket `Pool`), MySQL, and libSQL support that. D1 and Neon's HTTP `neon()` driver do not; they only commit a batch whose statements are all known before it is sent ([D1 `batch()`](https://developers.cloudflare.com/d1/worker-api/d1-database), [Neon HTTP transactions](https://neon.com/docs/serverless/serverless-driver)). Their adapters leave `transaction` out, so they stay one process per database, and [D1 behind stateless Workers](09-deferred.md#d1-behind-stateless-workers) is deferred.
 
 What this does not prevent: two mutators that each read one record and write the other ("write skew") can both commit. Replicache accepts the same limit; `SERIALIZABLE` on Postgres would close it at the cost of more retries.
 
@@ -124,7 +124,7 @@ Differences from the plan:
 
 Not done, from the review's P1 and P2 findings:
 
-- A storage with both `transaction` and `subscribe` would see the backend's own commits as foreign and poke everyone; no adapter has both.
+- A storage with both `transaction` and `subscribe` would see the backend's own commits as foreign and poke everyone; no adapter has both. [Phase 5](05-phase-5-backend-cleanup.md) removes `storage.subscribe`.
 - A unique violation of an app-owned constraint is retried 10 times before the push returns `unavailable`.
 - MySQL lock-wait timeouts are not retried.
 - Backoff uses `Math.random`, not the backend's `rng`.
