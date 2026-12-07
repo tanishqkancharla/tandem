@@ -2,7 +2,7 @@
 
 ## Problem
 
-Moving the backend's state out of memory means Tandem keeps tables of its own in the app's database: `tandem_clients` in [Phase 1](01-phase-1-durable-acks.md), and maybe `tandem_client_views` [later](06-deferred.md#persist-views). Each release can add one. The app has to install them with whatever migration tool it uses, Tandem has to know whether they are there, and a rolling deploy must not break while old and new code share one database.
+Moving the backend's state out of memory means Tandem keeps tables of its own in the app's database: `tandem_clients` in [Phase 1](01-phase-1-durable-acks.md), and maybe `tandem_client_views` [later](09-deferred.md#persist-views). Each release can add one. The app has to install them with whatever migration tool it uses, Tandem has to know whether they are there, and a rolling deploy must not break while old and new code share one database.
 
 Without a plan, each phase would invent its own setup step, and a missing table would show up only as "SQL storage could not commit rows" on the first push.
 

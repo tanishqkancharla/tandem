@@ -4,7 +4,7 @@
 
 A poke can carry text appended to a record, so streamed agent text shows before the client pulls ([[packages/core/src/sync/SyncEngine.ts#PokePayload]]). To apply an append safely, the client must know which server commit it follows, so each commit gets a revision: a server instance ID and a counter ([[packages/core/src/sync/SyncEngine.ts#Revision]]). The server also keeps the last write of 10,000 records, per-client invalidation sets, and a [[packages/server/src/LivePayloadBuffer.ts#LivePayloadBuffer]] in [[packages/server/src/TandemServer.ts#TandemServer]] memory.
 
-All of this assumes one process numbers every commit. With a stateless backend ([Phase 4](04-phase-4-stateless-backend.md)), each request may run on another instance, so revisions from two instances cannot be compared, and no instance knows the last writes. Keeping payloads would mean a per-scope commit counter in the database, written on every commit, and a record of last writes in the remote engine ([Phase 5](05-phase-5-remote-engine.md)). Deleting them is less work than moving them.
+All of this assumes one process numbers every commit. With a stateless backend ([Phase 4](04-phase-4-stateless-backend.md)), each request may run on another instance, so revisions from two instances cannot be compared, and no instance knows the last writes. Keeping payloads would mean a per-scope commit counter in the database, written on every commit, and a record of last writes in the remote engine ([Phase 8](08-phase-8-hosted-engine.md)). Deleting them is less work than moving them.
 
 The cost: streamed text updates once per pull, about every 100–300 ms while text streams, instead of once per chunk, and each pull resends the whole record. You already chose this trade.
 

@@ -1,14 +1,14 @@
 # Tandem's metadata
 
-Besides the app's records, Tandem needs a little state of its own to sync correctly: which mutations each client has had applied, which of its own tables a database has, and what each client last pulled. This page lists each piece, where it is stored, and how pushes and pulls use it. [Tandem's tables](07-tandems-tables.md) covers how apps install the tables.
+Besides the app's records, Tandem needs a little state of its own to sync correctly: which mutations each client has had applied, which of its own tables a database has, and what each client last pulled. This page lists each piece, where it is stored, and how pushes and pulls use it. [Tandem's tables](10-tandems-tables.md) covers how apps install the tables.
 
 | Metadata | Stored in | Status | Used by |
 | --- | --- | --- | --- |
 | [Last applied mutation per client](#last-applied-mutation-per-client) | `tandem_clients` | Built ([Phase 1](01-phase-1-durable-acks.md)) | Every push and pull |
 | [Applied Tandem migrations](#applied-tandem-migrations) | `tandem_migrations` | Built ([Phase 1](01-phase-1-durable-acks.md)) | `migrate()`, and error messages after a failed statement |
-| [Concurrent writes](#concurrent-writes) | No table: transaction isolation | Planned ([Phase 4](04-phase-4-stateless-backend.md)) | Every push, pull, and server mutation |
-| [What each client last pulled](#what-each-client-last-pulled) | Backend memory; `tandem_client_views` if built | [Deferred](06-deferred.md#persist-views) | Pulls that send only changes |
-| [Not stored in the database](#not-stored-in-the-database) | Engine memory, the client, or nowhere | | |
+| [Concurrent writes](#concurrent-writes) | No table: transaction isolation | Built ([Phase 4](04-phase-4-stateless-backend.md)) | Every push, pull, and server mutation |
+| [What each client last pulled](#what-each-client-last-pulled) | A cache in each backend instance; `tandem_client_views` if built | [Deferred](09-deferred.md#persist-views) | Pulls that send only changes |
+| [Not stored in the database](#not-stored-in-the-database) | Engine storage, the client, or nowhere | | |
 
 ## Last applied mutation per client
 
@@ -94,14 +94,15 @@ A pull with a recognized cookie sends only records that changed since that clien
  └── return { patch: previous ? { set, remove } : { reset: true, set: records } }
 ```
 
-This is in backend memory, not the database. It is lost on restart, and the bundle drops it when the client's last connection closes; the next pull then sends every record. On a stateless backend every pull is like that. Storing it in a `tandem_client_views` table (client, cookie, record key, fingerprint) is [deferred](06-deferred.md#persist-views) until full snapshots are measured as too large, because it adds a write per pull and a row per record per client.
+This is in backend memory, not the database. It is lost on restart, and the bundle drops it when the client's last connection closes; the next pull then sends every record. On a stateless backend every pull is like that. Storing it in a `tandem_client_views` table (client, cookie, record key, fingerprint) is [deferred](09-deferred.md#persist-views) until full snapshots are measured as too large, because it adds a write per pull and a row per record per client.
 
 ## Not stored in the database
 
 | State | Where it lives | Why not the database |
 | --- | --- | --- |
-| Connections, each client's window, whom to poke | Sync engine memory | The engine needs no database. After an engine restart, clients reconnect, the stream's `ready` event starts a pull, and the pull sets the window again |
-| Pull sequence numbers and recent commits ([Phase 5](05-phase-5-remote-engine.md)) | Sync engine memory | Only needed to order calls that arrive within seconds of each other |
+| Connections | Sync engine memory | Only the process holding a stream can write to it |
+| Each client's window | Engine storage, memory by default ([Phase 8](08-phase-8-hosted-engine.md)) | The engine does not need the app's database. After an engine restart, clients reconnect, the stream's `ready` event starts a pull, and the pull sets the window again. [Persistent engine storage](09-deferred.md#persistent-engine-storage) is deferred |
+| Pull sequence numbers and recent commits ([Phase 8](08-phase-8-hosted-engine.md)) | Engine storage, memory by default | Only needed to order calls that arrive within seconds of each other |
 | Server-run mutation IDs (`backend.mutate`) | Nowhere | A random ID per call in [Phase 4](04-phase-4-stateless-backend.md); they are not acknowledged to anyone |
 | Commit revisions | Nowhere | Removed in [Phase 2](02-phase-2-dataless-pokes.md) |
 | The client's replica, outbox, cookie, and mutation counter | The client (IndexedDB) | Each client owns them |
