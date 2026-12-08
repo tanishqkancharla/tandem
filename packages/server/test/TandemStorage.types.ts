@@ -4,8 +4,8 @@ import {
 	defineSchema,
 } from "@tanishqkancharla/tandem-core"
 import { expectTypeOf } from "vitest"
-import { TandemServer, TandemServerJsonFileStorage } from "../src/index.js"
-import type { TandemTuple, TandemBackendStorageApi } from "../src/index.js"
+import { TandemServer, TandemJsonFileStorage } from "../src/index.js"
+import type { TandemStorageApi, TandemStorageTuple } from "../src/index.js"
 
 type User = { id: string; name: string }
 type Thread = { id: number; ownerId: string; title: string }
@@ -23,8 +23,10 @@ const relations = defineRelations(schema, ({ one }) => ({
 	},
 }))
 
-declare const storage: TandemBackendStorageApi<AppSchema>
-expectTypeOf(storage.scan()).toEqualTypeOf<Promise<TandemTuple<AppSchema>[]>>()
+declare const storage: TandemStorageApi<TandemStorageTuple<AppSchema>>
+expectTypeOf(storage.scan()).toEqualTypeOf<
+	Promise<TandemStorageTuple<AppSchema>[]>
+>()
 expectTypeOf(storage.close()).toEqualTypeOf<Promise<void>>()
 
 void storage.commit({
@@ -67,10 +69,13 @@ void storage.commit({
 })
 
 type OtherSchema = { users: { id: string; email: string } }
-declare const otherSchemaStorage: TandemBackendStorageApi<OtherSchema>
+declare const otherSchemaStorage: TandemStorageApi<
+	TandemStorageTuple<OtherSchema>
+>
 
 // @ts-expect-error Storage tuples must match the server schema.
-const schemaMismatch: TandemBackendStorageApi<AppSchema> = otherSchemaStorage
+const schemaMismatch: TandemStorageApi<TandemStorageTuple<AppSchema>> =
+	otherSchemaStorage
 void schemaMismatch
 
 // @ts-expect-error TandemServer rejects storage for a different schema.
@@ -79,10 +84,24 @@ new TandemServer({ schema, relations, storage: otherSchemaStorage })
 // Storage is reusable with another relation definition over the same schema.
 new TandemServer({ schema, relations: {}, storage })
 
-const jsonFileStorage = new TandemServerJsonFileStorage<AppSchema>({
+const jsonFileStorage = new TandemJsonFileStorage<AppSchema>({
 	filePath: "tandem.json",
 })
 expectTypeOf(jsonFileStorage).toMatchTypeOf<
-	TandemBackendStorageApi<AppSchema>
+	TandemStorageApi<TandemStorageTuple<AppSchema>>
 >()
 new TandemServer({ schema, relations, storage: jsonFileStorage })
+
+// A transaction callback only reads and writes.
+void storage.transaction?.(
+	async (tx) => {
+		expectTypeOf(tx.scan()).toEqualTypeOf<
+			Promise<TandemStorageTuple<AppSchema>[]>
+		>()
+		// @ts-expect-error A transaction cannot start another one.
+		void tx.transaction
+		// @ts-expect-error A transaction cannot close its storage.
+		void tx.close
+	},
+	{ readOnly: true },
+)

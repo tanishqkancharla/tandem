@@ -4,7 +4,7 @@ import path from "node:path"
 import { collection, defineSchema } from "@tanishqkancharla/tandem-core"
 import {
 	TandemServer,
-	TandemServerJsonFileStorage,
+	TandemJsonFileStorage,
 } from "@tanishqkancharla/tandem-server"
 import { expect, test as baseTest } from "vitest"
 
@@ -35,7 +35,7 @@ function createServer(filePath: string) {
 	return new TandemServer({
 		schema,
 		relations: {},
-		storage: new TandemServerJsonFileStorage<SessionSchema>({ filePath }),
+		storage: new TandemJsonFileStorage<SessionSchema>({ filePath }),
 	})
 }
 

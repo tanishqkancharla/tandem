@@ -1,7 +1,7 @@
 import { collection, defineSchema, t } from "@tanishqkancharla/tandem-core"
 import { expect, test as baseTest } from "vitest"
 import { handleTandemRequest, TandemServer } from "../src/index.js"
-import { TestTandemServerStorage } from "./TandemServerStorage.fixture.js"
+import { TestTandemStorage } from "./TandemStorage.fixture.js"
 
 type Todo = { id: string; text: string; done: boolean }
 type TodoSchema = { todos: Todo }
@@ -18,7 +18,7 @@ const test = baseTest.extend<{
 		const server = new TandemServer({
 			schema,
 			relations: {},
-			storage: new TestTandemServerStorage<TodoSchema>(),
+			storage: new TestTandemStorage<TodoSchema>(),
 		})
 		await use(async (body) => {
 			const response = await handleTandemRequest(

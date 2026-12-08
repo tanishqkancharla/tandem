@@ -9,14 +9,14 @@
 ```ts
 import {
 	TandemServer,
-	TandemServerJsonFileStorage,
+	TandemJsonFileStorage,
 } from "@tanishqkancharla/tandem-server"
 import { schema, type TodoSchema } from "./schema"
 
 const server = new TandemServer({
 	schema,
 	relations: {},
-	storage: new TandemServerJsonFileStorage<TodoSchema>({
+	storage: new TandemJsonFileStorage<TodoSchema>({
 		filePath: "./data/tandem.json",
 	}),
 })
@@ -115,13 +115,9 @@ const todos = await server.query({
 	collection: "todos",
 	where: { complete: false },
 })
-
-const { result, destroy } = await server.subscribe(
-	{ collection: "todos" },
-	(todos) => console.log(todos),
-	{ onError: (error) => console.error(error) },
-)
 ```
+
+The server has no `subscribe`: a subscription in one process would miss commits made through others. Server code that reacts to changes runs a headless `TandemClient`, as in the [agent chat guide](agent-chat.md).
 
 Server transactions have async reads. `set` and `remove` are sync; `update` is async because it reads the current record. Commit them through the server so connected clients get poked. `server.commit` rejects if another commit changed a record the transaction read; start a new transaction to retry.
 
@@ -191,22 +187,22 @@ Client transactions support the same `scan` call.
 
 ## Storage
 
-Storage adapters implement `TandemBackendStorageApi`:
+Storage adapters implement `TandemStorageApi`:
 
 ```ts
-interface TandemBackendStorageApi<Schema> {
-	scan(args?: ScanStorageArgs): Promise<TandemTuple<Schema>[]>
-	commit(writes: WriteOps<TandemTuple<Schema>>): Promise<void>
+interface TandemStorageApi<Tuple> {
+	scan(args?: ScanStorageArgs): Promise<Tuple[]>
+	commit(writes: WriteOps<Tuple>): Promise<void>
 	close(): Promise<void>
-	// Optional: run fn in one interactive transaction, so several servers can share the database.
+	// Only for storage that isolates concurrent writers, so several servers can share it.
 	transaction?<T>(
-		fn: (storage: TandemBackendStorageApi<Schema>) => Promise<T>,
+		fn: (tx: { scan; commit }) => Promise<T>,
 		options: { readOnly: boolean },
 	): Promise<T>
-	// Optional: report external writes. Returns a synchronous unsubscribe.
-	subscribe?(onChange: () => void): () => void
 }
 ```
+
+The server stores `TandemStorageTuple<Schema>`: application records and each client's last applied mutation.
 
 The [JSON file adapter](storage/json-file.md) reads stored tuples and writes the whole file on each commit. It suits development and examples.
 
@@ -217,6 +213,6 @@ Tandem does not create or migrate application tables. See [Schema changes and cl
 ## Limitations
 
 - Records and acknowledged mutation IDs persist when the storage adapter persists them. The JSON-file and SQL adapters store both. Cookies and client scan windows live in the server process and reset on restart; a pull with a cookie this process did not issue, such as one served earlier by another server, gets every record.
-- Several servers can share a PostgreSQL or MySQL database; see [SQL limitations](sql.md#sql-limitations). `server.subscribe` sees only commits made through its own server.
-- Pokes come from the `TandemServer` instance that committed the write, or from storage `subscribe` notifications. Writes made by other processes or directly to the database do not poke clients unless storage reports them. Event streams connected to another process miss those pokes and rely on the client's fallback pull. A storage notification pokes every connected client. The server ignores notifications that arrive while it commits its own write, so an external write reported in that window pokes no one; clients see it on their next pull.
+- Several servers can share a PostgreSQL or MySQL database; see [SQL limitations](sql.md#sql-limitations). Without `transaction`, every write must go through one server.
+- Pokes come from the `TandemServer` instance that committed the write. Writes made by other processes or directly to the database do not poke clients; clients see them on their next pull. Event streams connected to another process miss those pokes and rely on the client's fallback pull.
 - The server has no built-in identity or read permission system. Named mutations support `authorize` hooks, but raw operations bypass them. Authenticate and authorize `push`, `pull`, and `connect` in your transport, including the event stream route. Close all affected connections when access ends, so revoked clients stop receiving pokes. See [Permissions](permissions.md).

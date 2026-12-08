@@ -83,7 +83,7 @@ function historyTable(db: Kysely<unknown>) {
 /**
  * Every Tandem migration as SQL for one dialect, with the statement that
  * records it in tandem_migrations. Copy each into the app's migration tool
- * once, or let TandemServerSqlStorage.migrate() run the missing ones.
+ * once, or let TandemSqlStorage.migrate() run the missing ones.
  */
 export function tandemMigrations(
 	dialect: TandemSqlDialect,

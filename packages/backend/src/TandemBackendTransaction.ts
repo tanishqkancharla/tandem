@@ -16,7 +16,7 @@ import {
 import * as errore from "errore"
 import type { AsyncTupleRootTransactionApi } from "tuple-database"
 import { TandemBackendError } from "./TandemBackendError.js"
-import type { TandemTuple } from "./storage/TandemBackendStorage.js"
+import type { TandemStorageTuple } from "./storage/TandemStorageTuple.js"
 
 type CollectionTupleKey<
 	Schema extends AnySchema,
@@ -47,7 +47,7 @@ function getCollectionTransaction<
 	Schema extends AnySchema,
 	Collection extends CollectionName<Schema>,
 >(
-	transaction: AsyncTupleRootTransactionApi<TandemTuple<Schema>>,
+	transaction: AsyncTupleRootTransactionApi<TandemStorageTuple<Schema>>,
 	collection: Collection,
 ): CollectionTransactionApi<Schema, Collection> {
 	// tuple-database's key filtering cannot reduce a mapped tuple union while
@@ -76,7 +76,7 @@ export class TandemBackendTransaction<
 > {
 	constructor(
 		private readonly tupleDbTx: AsyncTupleRootTransactionApi<
-			TandemTuple<Schema>
+			TandemStorageTuple<Schema>
 		>,
 		private readonly relations: Relations,
 	) {}

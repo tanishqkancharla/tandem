@@ -1,16 +1,16 @@
 import type { AnySchema } from "@tanishqkancharla/tandem-core"
 import { InMemoryTupleStorage } from "tuple-database"
 import type { ScanStorageArgs, WriteOps } from "tuple-database"
-import type { TandemTuple, TandemBackendStorageApi } from "../src/index.js"
+import type { TandemStorageApi, TandemStorageTuple } from "../src/index.js"
 
-export class TestTandemServerStorage<
+export class TestTandemStorage<
 	Schema extends AnySchema,
-> implements TandemBackendStorageApi<Schema> {
+> implements TandemStorageApi<TandemStorageTuple<Schema>> {
 	readonly memory = new InMemoryTupleStorage()
 	closed = false
 	private nextCommitError: Error | undefined
 	private nextScanError: Error | undefined
-	private nextScanNamespace: TandemTuple<Schema>["key"][0] | undefined
+	private nextScanNamespace: TandemStorageTuple<Schema>["key"][0] | undefined
 	private nextCommitGate:
 		| { entered: () => void; wait: Promise<void> }
 		| undefined
@@ -26,12 +26,12 @@ export class TestTandemServerStorage<
 		this.nextCommitError = error
 	}
 
-	failNextScan(error: Error, namespace?: TandemTuple<Schema>["key"][0]) {
+	failNextScan(error: Error, namespace?: TandemStorageTuple<Schema>["key"][0]) {
 		this.nextScanError = error
 		this.nextScanNamespace = namespace
 	}
 
-	scan(args?: ScanStorageArgs): Promise<TandemTuple<Schema>[]> {
+	scan(args?: ScanStorageArgs): Promise<TandemStorageTuple<Schema>[]> {
 		if (
 			this.nextScanError &&
 			(this.nextScanNamespace === undefined ||
@@ -43,10 +43,12 @@ export class TestTandemServerStorage<
 			return Promise.reject(error)
 		}
 
-		return Promise.resolve(this.memory.scan(args) as TandemTuple<Schema>[])
+		return Promise.resolve(
+			this.memory.scan(args) as TandemStorageTuple<Schema>[],
+		)
 	}
 
-	async commit(writes: WriteOps<TandemTuple<Schema>>): Promise<void> {
+	async commit(writes: WriteOps<TandemStorageTuple<Schema>>): Promise<void> {
 		const gate = this.nextCommitGate
 		this.nextCommitGate = undefined
 		if (gate) {

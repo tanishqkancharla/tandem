@@ -16,7 +16,6 @@ export type TandemBackendOperation =
 	| "remove"
 	| "scan"
 	| "set"
-	| "subscribe"
 	| "update"
 
 export class TandemBackendError extends errore.createTaggedError({

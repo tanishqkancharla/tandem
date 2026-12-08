@@ -1,6 +1,6 @@
 # PostgreSQL
 
-`TandemServerPostgresStorage` syncs collections with existing PostgreSQL tables through a `pg` pool. It uses the [shared SQL mapping](../sql.md#shared-sql-mapping) and atomic write batches.
+`TandemPostgresStorage` syncs collections with existing PostgreSQL tables through a `pg` pool. It uses the [shared SQL mapping](../sql.md#shared-sql-mapping) and atomic write batches.
 
 The adapter is experimental. Read the [SQL limitations](../sql.md#sql-limitations) before choosing it, and install [Tandem's tables](../sql.md#tandems-tables).
 
@@ -27,11 +27,11 @@ Pass a pool and the runtime schema to the adapter:
 ```ts
 import pg from "pg"
 import { TandemServer } from "@tanishqkancharla/tandem-server"
-import { TandemServerPostgresStorage } from "@tanishqkancharla/tandem-server/sql"
+import { TandemPostgresStorage } from "@tanishqkancharla/tandem-server/sql"
 import { schema } from "./schema"
 
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL })
-const storage = new TandemServerPostgresStorage({ schema, database: pool })
+const storage = new TandemPostgresStorage({ schema, database: pool })
 const server = new TandemServer({ schema, relations: {}, storage })
 ```
 

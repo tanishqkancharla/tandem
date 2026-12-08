@@ -4,16 +4,19 @@ export type {
 	ServerMutatorHooks,
 	TandemBackendArgs,
 	TandemBackendPushOptions,
-	TandemBackendSubscription,
-	TandemBackendSubscriptionOptions,
 } from "./TandemBackend.js"
 export { TandemBackendTransaction } from "./TandemBackendTransaction.js"
-export { TandemStorageConflictError } from "./storage/TandemBackendStorage.js"
+// Storage contracts live in core; re-exported so one install covers a backend.
+export { TandemStorageConflictError } from "@tanishqkancharla/tandem-core"
 export type {
-	TandemTuple,
-	TandemBackendStorageApi,
+	TandemStorageApi,
+	TandemStorageReadWrite,
 	TandemStorageTransactionOptions,
-} from "./storage/TandemBackendStorage.js"
-export { TandemServerJsonFileStorage } from "./storage/TandemServerJsonFileStorage.js"
-export type { TandemServerJsonFileStorageArgs } from "./storage/TandemServerJsonFileStorage.js"
+} from "@tanishqkancharla/tandem-core"
+export type {
+	TandemClientAckTuple,
+	TandemStorageTuple,
+} from "./storage/TandemStorageTuple.js"
+export { TandemJsonFileStorage } from "./storage/TandemJsonFileStorage.js"
+export type { TandemJsonFileStorageArgs } from "./storage/TandemJsonFileStorage.js"
 export { handleTandemRequest } from "./handleTandemRequest.js"

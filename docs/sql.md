@@ -24,7 +24,7 @@ export const schema = defineSchema({
 })
 ```
 
-Collection names match table names, field names match column names, and each table has an `id` primary key. The built-in mapping supports scalar string or number IDs and the builder's string, number, and boolean fields. The adapters take no per-collection overrides: if any collection lacks a field shape, such as `collection<Task>({ fields: [...] })`, or uses another field type, the constructor throws. For such schemas, use `TandemServerSqlStorage` with your own `query` and `commit` callbacks and an [explicit mapping](storage/custom.md#custom-sql-mappings).
+Collection names match table names, field names match column names, and each table has an `id` primary key. The built-in mapping supports scalar string or number IDs and the builder's string, number, and boolean fields. The adapters take no per-collection overrides: if any collection lacks a field shape, such as `collection<Task>({ fields: [...] })`, or uses another field type, the constructor throws. For such schemas, use `TandemSqlStorage` with your own `query` and `commit` callbacks and an [explicit mapping](storage/custom.md#custom-sql-mappings).
 
 Only mapped fields enter Tandem records or get updated. Other columns stay under application control; new rows still need values or database defaults for required unmapped columns. Tandem does not create or alter your tables, or add sync columns to them. See [Schema changes and client compatibility](migrations.md).
 
@@ -39,9 +39,9 @@ Install them before the server starts, in one of two ways. Both record each migr
 Run the missing migrations from a deploy script, not on every server start:
 
 ```ts
-import { TandemServerPostgresStorage } from "@tanishqkancharla/tandem-server/sql"
+import { TandemPostgresStorage } from "@tanishqkancharla/tandem-server/sql"
 
-const storage = new TandemServerPostgresStorage({ schema, database: pool })
+const storage = new TandemPostgresStorage({ schema, database: pool })
 await storage.migrate()
 await storage.close()
 ```

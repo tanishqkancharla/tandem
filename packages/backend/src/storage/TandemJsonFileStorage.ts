@@ -1,16 +1,13 @@
 import crypto from "node:crypto"
 import fs from "node:fs/promises"
 import path from "node:path"
-import type { AnySchema } from "@tanishqkancharla/tandem-core"
+import type { AnySchema, TandemStorageApi } from "@tanishqkancharla/tandem-core"
 import * as errore from "errore"
 import { InMemoryTupleStorage } from "tuple-database"
 import type { ScanStorageArgs, WriteOps } from "tuple-database"
-import type {
-	TandemTuple,
-	TandemBackendStorageApi,
-} from "./TandemBackendStorage.js"
+import type { TandemStorageTuple } from "./TandemStorageTuple.js"
 
-export type TandemServerJsonFileStorageArgs = {
+export type TandemJsonFileStorageArgs = {
 	filePath: string
 }
 
@@ -21,8 +18,8 @@ type FileOperation =
 	| "read"
 	| "write"
 
-class TandemServerJsonFileStorageError extends errore.createTaggedError({
-	name: "TandemServerJsonFileStorageError",
+class TandemJsonFileStorageError extends errore.createTaggedError({
+	name: "TandemJsonFileStorageError",
 	message: "Tandem server JSON storage failed to $operation $filePath",
 }) {}
 
@@ -36,8 +33,7 @@ function runFileOperation<T>({
 	promise: Promise<T>
 }) {
 	return promise.catch(
-		(cause) =>
-			new TandemServerJsonFileStorageError({ operation, filePath, cause }),
+		(cause) => new TandemJsonFileStorageError({ operation, filePath, cause }),
 	)
 }
 
@@ -49,14 +45,14 @@ function isNotFoundError(value: unknown): boolean {
 	return isRecord(value) && value.code === "ENOENT"
 }
 
-export class TandemServerJsonFileStorage<
+export class TandemJsonFileStorage<
 	Schema extends AnySchema = AnySchema,
-> implements TandemBackendStorageApi<Schema> {
+> implements TandemStorageApi<TandemStorageTuple<Schema>> {
 	private queue: Promise<void> = Promise.resolve()
 
-	constructor(private readonly args: TandemServerJsonFileStorageArgs) {}
+	constructor(private readonly args: TandemJsonFileStorageArgs) {}
 
-	scan(args?: ScanStorageArgs): Promise<TandemTuple<Schema>[]> {
+	scan(args?: ScanStorageArgs): Promise<TandemStorageTuple<Schema>[]> {
 		return this.run(async () => {
 			const memory = await this.loadFromDisk()
 			if (memory instanceof Error) return memory
@@ -67,7 +63,7 @@ export class TandemServerJsonFileStorage<
 		})
 	}
 
-	commit(writes: WriteOps<TandemTuple<Schema>>): Promise<void> {
+	commit(writes: WriteOps<TandemStorageTuple<Schema>>): Promise<void> {
 		return this.run(async () => {
 			const memory = await this.loadFromDisk()
 			if (memory instanceof Error) return memory
@@ -83,9 +79,9 @@ export class TandemServerJsonFileStorage<
 
 	private run<T>(
 		operation: () =>
-			| Promise<T | TandemServerJsonFileStorageError>
+			| Promise<T | TandemJsonFileStorageError>
 			| T
-			| TandemServerJsonFileStorageError,
+			| TandemJsonFileStorageError,
 	): Promise<T> {
 		const result = this.queue.then(async () => {
 			const operationResult = await operation()
@@ -100,7 +96,7 @@ export class TandemServerJsonFileStorage<
 	}
 
 	private scanMemory(memory: InMemoryTupleStorage, args?: ScanStorageArgs) {
-		return memory.scan(args) as TandemTuple<Schema>[]
+		return memory.scan(args) as TandemStorageTuple<Schema>[]
 	}
 
 	private async loadFromDisk() {
@@ -114,9 +110,9 @@ export class TandemServerJsonFileStorage<
 		if (raw instanceof Error) return raw
 
 		const tuples = errore.try({
-			try: () => JSON.parse(raw) as TandemTuple<Schema>[],
+			try: () => JSON.parse(raw) as TandemStorageTuple<Schema>[],
 			catch: (cause) =>
-				new TandemServerJsonFileStorageError({
+				new TandemJsonFileStorageError({
 					operation: "parse",
 					filePath: this.args.filePath,
 					cause,
@@ -128,11 +124,11 @@ export class TandemServerJsonFileStorage<
 		return memory
 	}
 
-	private async writeToDisk(tuples: TandemTuple<Schema>[]) {
+	private async writeToDisk(tuples: TandemStorageTuple<Schema>[]) {
 		const serialized = errore.try({
 			try: () => `${JSON.stringify(tuples, undefined, 2)}\n`,
 			catch: (cause) =>
-				new TandemServerJsonFileStorageError({
+				new TandemJsonFileStorageError({
 					operation: "serialize",
 					filePath: this.args.filePath,
 					cause,

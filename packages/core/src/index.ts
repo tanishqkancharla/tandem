@@ -57,6 +57,12 @@ export type {
 	TandemClientTuple,
 } from "./clientStorage/TandemClientStorage.js"
 export { WriteOpsApi } from "./clientStorage/TandemClientStorage.js"
+export { TandemStorageConflictError } from "./storage/TandemStorage.js"
+export type {
+	TandemStorageApi,
+	TandemStorageReadWrite,
+	TandemStorageTransactionOptions,
+} from "./storage/TandemStorage.js"
 export type { CollectionCodecs } from "./schema/collectionCodecs.js"
 export {
 	collection,

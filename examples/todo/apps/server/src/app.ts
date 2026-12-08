@@ -4,7 +4,7 @@ import {
 	createTandemEventStreamResponse,
 	handleTandemRequest,
 	TandemServer,
-	TandemServerJsonFileStorage,
+	TandemJsonFileStorage,
 } from "@tanishqkancharla/tandem-server"
 import * as errore from "errore"
 import { Hono } from "hono"
@@ -47,7 +47,7 @@ async function createTodoServer({ filePath }: { filePath: string }) {
 	const server = new TandemServer({
 		schema,
 		relations: {},
-		storage: new TandemServerJsonFileStorage<TodoSchema>({ filePath }),
+		storage: new TandemJsonFileStorage<TodoSchema>({ filePath }),
 	})
 	const seeded = await seedIfEmpty(server)
 	if (!(seeded instanceof Error)) return server

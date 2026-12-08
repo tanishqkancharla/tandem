@@ -13,14 +13,14 @@ pnpm add @tanishqkancharla/tandem-core @tanishqkancharla/tandem-server
 import {
 	createTandemEventStreamResponse,
 	TandemServer,
-	TandemServerJsonFileStorage,
+	TandemJsonFileStorage,
 } from "@tanishqkancharla/tandem-server"
 import { schema, type AppSchema } from "./schema"
 
 const server = new TandemServer({
 	schema,
 	relations: {},
-	storage: new TandemServerJsonFileStorage<AppSchema>({
+	storage: new TandemJsonFileStorage<AppSchema>({
 		filePath: "./data/tandem.json",
 	}),
 })

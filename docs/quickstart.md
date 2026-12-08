@@ -180,14 +180,14 @@ This example omits authentication and access checks. Before exposing it to users
 // server/index.ts
 import {
 	TandemServer,
-	TandemServerJsonFileStorage,
+	TandemJsonFileStorage,
 } from "@tanishqkancharla/tandem-server"
 import { schema, type TodoSchema } from "../shared/schema"
 
 const server = new TandemServer({
 	schema,
 	relations: {},
-	storage: new TandemServerJsonFileStorage<TodoSchema>({
+	storage: new TandemJsonFileStorage<TodoSchema>({
 		filePath: "./data/tandem.json",
 	}),
 })
