@@ -3,7 +3,11 @@ import type {
 	AnySchema,
 	CollectionName,
 	RuntimeSchemaDefinition,
+	TandemStorageApi,
+	TandemStorageReadWrite,
+	TandemStorageTransactionOptions,
 } from "@tanishqkancharla/tandem-core"
+import { TandemStorageConflictError } from "@tanishqkancharla/tandem-core"
 import { collectionIdToTuple } from "@tanishqkancharla/tandem-core/internal"
 import * as errore from "errore"
 import { sql, type Kysely } from "kysely"
@@ -15,13 +19,10 @@ import type {
 	WriteOps,
 } from "tuple-database"
 import { getPrefixContainingBounds } from "tuple-database/helpers/sortedTupleArray.js"
-import {
-	TandemStorageConflictError,
-	type TandemClientTuple,
-	type TandemBackendStorageApi,
-	type TandemStorageTransactionOptions,
-	type TandemTuple,
-} from "./TandemBackendStorage.js"
+import type {
+	TandemClientAckTuple,
+	TandemStorageTuple,
+} from "./TandemStorageTuple.js"
 import {
 	appliedMigrationsQuery,
 	sqlCompiler,
@@ -73,7 +74,7 @@ export type TandemSqlExecution = {
 	commit: (statements: readonly TandemSqlStatement[]) => Promise<void>
 }
 
-export type TandemServerSqlStorageArgs<Schema extends AnySchema> =
+export type TandemSqlStorageArgs<Schema extends AnySchema> =
 	TandemSqlExecution & {
 		dialect: TandemSqlDialect
 		/**
@@ -114,20 +115,20 @@ class TandemSqlSchemaError extends errore.createTaggedError({
  * a transaction callback, writers must go through one TandemBackend. close()
  * never closes the host's database.
  */
-export class TandemServerSqlStorage<
+export class TandemSqlStorage<
 	Schema extends AnySchema,
-> implements TandemBackendStorageApi<Schema> {
+> implements TandemStorageApi<TandemStorageTuple<Schema>> {
 	private readonly dialect: TandemSqlDialect
 	private readonly compiler: Kysely<unknown>
 	private readonly spaces: TandemSqlSpace[]
 	private readonly query: TandemSqlExecution["query"]
 	private readonly commitSql: TandemSqlExecution["commit"]
 	readonly transaction?: <T>(
-		fn: (storage: TandemBackendStorageApi<Schema>) => Promise<T>,
+		fn: (tx: TandemStorageReadWrite<TandemStorageTuple<Schema>>) => Promise<T>,
 		options: TandemStorageTransactionOptions,
 	) => Promise<T>
 
-	constructor(args: TandemServerSqlStorageArgs<Schema>) {
+	constructor(args: TandemSqlStorageArgs<Schema>) {
 		this.dialect = args.dialect
 		this.compiler = sqlCompiler(args.dialect)
 		// Erase only the collection-specific parameter type while enumerating the
@@ -162,7 +163,7 @@ export class TandemServerSqlStorage<
 				table: "tandem_clients",
 				idColumns: ["client_id"],
 				encode: (value) => ({
-					last_mutation_id: (value as TandemClientTuple["value"])
+					last_mutation_id: (value as TandemClientAckTuple["value"])
 						.lastMutationId,
 					updated_at: Date.now(),
 				}),
@@ -187,7 +188,6 @@ export class TandemServerSqlStorage<
 					return fn({
 						scan: (scanArgs = {}) => this.scanWith(execution, scanArgs, fail),
 						commit: (writes) => this.commitWith(execution, writes, fail),
-						close: () => Promise.resolve(),
 					})
 				}, options).catch(async (cause: unknown) => {
 					if (
@@ -201,13 +201,13 @@ export class TandemServerSqlStorage<
 				})
 	}
 
-	scan(args: ScanStorageArgs = {}): Promise<TandemTuple<Schema>[]> {
+	scan(args: ScanStorageArgs = {}): Promise<TandemStorageTuple<Schema>[]> {
 		return this.scanWith({ query: this.query }, args, (operation, cause) =>
 			this.failure(operation, cause),
 		)
 	}
 
-	commit(writes: WriteOps<TandemTuple<Schema>>): Promise<void> {
+	commit(writes: WriteOps<TandemStorageTuple<Schema>>): Promise<void> {
 		return this.commitWith(
 			{ commit: this.commitSql },
 			writes,
@@ -219,7 +219,7 @@ export class TandemServerSqlStorage<
 		execution: Pick<TandemSqlExecution, "query">,
 		args: ScanStorageArgs,
 		fail: (operation: string, cause: unknown) => Promise<Error>,
-	): Promise<TandemTuple<Schema>[]> {
+	): Promise<TandemStorageTuple<Schema>[]> {
 		const prefix = getPrefixContainingBounds(args)
 		const memory = new InMemoryTupleStorage()
 		for (const space of this.spaces) {
@@ -255,12 +255,12 @@ export class TandemServerSqlStorage<
 		}
 		// SQL collations need not match tuple ordering. Apply the exact bounds,
 		// ordering and global limit after decoding, without retaining any data.
-		return memory.scan(args) as TandemTuple<Schema>[]
+		return memory.scan(args) as TandemStorageTuple<Schema>[]
 	}
 
 	private async commitWith(
 		execution: Pick<TandemSqlExecution, "commit">,
-		writes: WriteOps<TandemTuple<Schema>>,
+		writes: WriteOps<TandemStorageTuple<Schema>>,
 		fail: (operation: string, cause: unknown) => Promise<Error>,
 	): Promise<void> {
 		const statements = this.statements(writes)
@@ -333,7 +333,7 @@ export class TandemServerSqlStorage<
 		return new TandemSqlStorageError({ operation, cause })
 	}
 
-	private statements(writes: WriteOps<TandemTuple<Schema>>) {
+	private statements(writes: WriteOps<TandemStorageTuple<Schema>>) {
 		const statements: TandemSqlStatement[] = []
 		for (const key of writes.remove ?? []) {
 			const space = this.space(key)

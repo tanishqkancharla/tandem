@@ -1,5 +1,8 @@
 import type { MutationOp } from "@tanishqkancharla/tandem-core"
-import type { TandemBackendStorageApi } from "@tanishqkancharla/tandem-server"
+import type {
+	TandemStorageApi,
+	TandemStorageTuple,
+} from "@tanishqkancharla/tandem-server"
 import type { DstCoverage } from "./DstCoverage.js"
 import type { DstArtifactSink } from "./DstReplay.js"
 import { recover, type DstRecoveryResult } from "./DstRecovery.js"
@@ -117,7 +120,7 @@ export class DstSimulation {
 
 	async execute(
 		sink?: DstArtifactSink,
-		serverStorage?: TandemBackendStorageApi<DstSchema>,
+		serverStorage?: TandemStorageApi<TandemStorageTuple<DstSchema>>,
 	): Promise<DstRunResult> {
 		const { seed, steps } = this.options
 		sink?.write({ kind: "header", format: 1, options: this.options })

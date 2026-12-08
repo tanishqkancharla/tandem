@@ -2,7 +2,7 @@ import type {
 	AnySchema,
 	RuntimeSchemaDefinition,
 } from "@tanishqkancharla/tandem-core"
-import { TandemServerSqlStorage } from "./TandemServerSqlStorage.js"
+import { TandemSqlStorage } from "./TandemSqlStorage.js"
 
 /** The D1 capabilities used by Tandem; accepts a Cloudflare D1 binding. */
 export interface TandemD1Database {
@@ -16,9 +16,9 @@ export interface TandemD1Statement {
 }
 
 /** Maps schema names directly to existing D1 tables and columns. */
-export class TandemServerD1Storage<
+export class TandemD1Storage<
 	Schema extends AnySchema,
-> extends TandemServerSqlStorage<Schema> {
+> extends TandemSqlStorage<Schema> {
 	constructor(args: {
 		schema: RuntimeSchemaDefinition<Schema>
 		database: TandemD1Database

@@ -58,10 +58,10 @@ export const schema = defineSchema({
 The example uses `tasks(id, text, done)`, with `id` as the primary key and `done` stored as `0` or `1`. Give the adapter your schema and D1 binding:
 
 ```ts
-import { TandemServerD1Storage } from "@tanishqkancharla/tandem-server/sql"
+import { TandemD1Storage } from "@tanishqkancharla/tandem-server/sql"
 import { schema } from "./schema"
 
-const storage = new TandemServerD1Storage({ schema, database: env.DB })
+const storage = new TandemD1Storage({ schema, database: env.DB })
 ```
 
 The adapter derives column mappings, converts booleans, binds read parameters, and commits each write batch atomically through D1's `batch()`. It creates no tables or columns and does not persist tuple keys. It does need [Tandem's tables](sql.md#tandems-tables), which the example's `schema.sql` creates from `tandemMigrations("sqlite")`. For custom names, compound IDs, or custom value types, see the lower-level [SQL mapping API](storage/custom.md#custom-sql-mappings).

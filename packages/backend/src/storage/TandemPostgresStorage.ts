@@ -4,12 +4,12 @@ import type {
 } from "@tanishqkancharla/tandem-core"
 import { Kysely, PostgresDialect, type PostgresPool } from "kysely"
 import { kyselyToTandemSqlExecution } from "./kyselyToTandemSqlExecution.js"
-import { TandemServerSqlStorage } from "./TandemServerSqlStorage.js"
+import { TandemSqlStorage } from "./TandemSqlStorage.js"
 
 /** Borrows a node-postgres Pool; the application closes the pool. */
-export class TandemServerPostgresStorage<
+export class TandemPostgresStorage<
 	Schema extends AnySchema,
-> extends TandemServerSqlStorage<Schema> {
+> extends TandemSqlStorage<Schema> {
 	constructor(args: {
 		schema: RuntimeSchemaDefinition<Schema>
 		database: PostgresPool

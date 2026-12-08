@@ -12,7 +12,7 @@ import {
 } from "@tanishqkancharla/tandem-core"
 import {
 	TandemServer,
-	TandemServerJsonFileStorage,
+	TandemJsonFileStorage,
 	type TandemBackendTransaction,
 } from "@tanishqkancharla/tandem-server"
 import {
@@ -192,7 +192,7 @@ class ChatServer {
 		const tandem = new TandemServer({
 			schema,
 			relations,
-			storage: new TandemServerJsonFileStorage<ChatSchema>({ filePath }),
+			storage: new TandemJsonFileStorage<ChatSchema>({ filePath }),
 		})
 		await failInterruptedReplies(tandem)
 		return new ChatServer(tandem, model)
@@ -286,15 +286,17 @@ class ChatServer {
 		const stopHeartbeat = () => clearInterval(heartbeat)
 		this.stopTimers.add(stopHeartbeat)
 
-		// The stop button writes the client-owned run record.
+		// The stop button writes the client-owned run record, which the
+		// reply checks before it starts and after each saved chunk.
 		const controller = new AbortController()
-		const runs = await this.tandem.subscribe(
-			{ collection: "runs", where: { id } },
-			([run]) => {
-				if (run?.stopRequested) controller.abort()
-			},
-		)
-		if (runs.result[0]?.stopRequested) controller.abort()
+		const checkStop = async () => {
+			const [run] = await this.tandem.query({
+				collection: "runs",
+				where: { id },
+			})
+			if (run?.stopRequested) controller.abort()
+		}
+		await checkStop()
 
 		const thread = await this.tandem.query(threadQuery(userMessage.threadId))
 		const result = streamText({
@@ -323,12 +325,12 @@ class ChatServer {
 				saveParts(tx, reply, saved, message.parts)
 				saved = message.parts
 				await this.tandem.commit(tx)
+				await checkStop()
 			}
 		})().catch((cause) => new ReplyError({ id, cause }))
 
 		stopHeartbeat()
 		this.stopTimers.delete(stopHeartbeat)
-		runs.destroy()
 		if (streamed instanceof Error) {
 			await saveStatus("error")
 			return streamed

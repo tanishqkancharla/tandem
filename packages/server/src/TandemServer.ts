@@ -11,7 +11,6 @@ import {
 	TandemBackend,
 	type TandemBackendArgs,
 	type TandemBackendPushOptions,
-	type TandemBackendSubscriptionOptions,
 	type TandemBackendTransaction,
 } from "@tanishqkancharla/tandem-backend"
 import { TandemSyncEngine } from "@tanishqkancharla/tandem-sync"
@@ -68,14 +67,6 @@ export class TandemServer<
 		query: Query,
 	): Promise<RelationalQueryResult<Schema, Relations, Query>> {
 		return this.backend.query(query)
-	}
-
-	subscribe<Query extends RelationalQuery<Schema, Relations>>(
-		query: Query,
-		callback: (result: RelationalQueryResult<Schema, Relations, Query>) => void,
-		options?: TandemBackendSubscriptionOptions,
-	) {
-		return this.backend.subscribe(query, callback, options)
 	}
 
 	connect = (api: ClientApi) => {

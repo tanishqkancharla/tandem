@@ -11,7 +11,7 @@ import type {
 	UpdateMutationOp,
 } from "@tanishqkancharla/tandem-core"
 import { expectTypeOf } from "vitest"
-import type { TandemBackendStorageApi } from "../src/index.js"
+import type { TandemStorageApi, TandemStorageTuple } from "../src/index.js"
 import { TandemServer } from "../src/index.js"
 // @ts-expect-error Tagged internal errors are not part of the package API.
 import type { TandemServerError } from "../src/index.js"
@@ -44,7 +44,7 @@ const relations = defineRelations(schema, ({ one, many }) => ({
 	},
 }))
 
-declare const storage: TandemBackendStorageApi<AppSchema>
+declare const storage: TandemStorageApi<TandemStorageTuple<AppSchema>>
 const server = new TandemServer({ schema, relations, storage })
 expectTypeOf(server).toEqualTypeOf<TandemServer<AppSchema, typeof relations>>()
 const remote: RemoteApi<AppSchema> = server
@@ -184,32 +184,11 @@ async function assertQueryTypes() {
 			readonly messages: { body: string }[]
 		}[]
 	>()
-
-	const subscription = await server.subscribe(
-		{
-			collection: "threads",
-			select: { title: true },
-			with: { messages: { select: { body: true } } },
-		},
-		(value) => {
-			expectTypeOf(value).toMatchTypeOf<
-				{
-					title: string
-					readonly messages: { body: string }[]
-				}[]
-			>()
-		},
-		{ onError: (error) => expectTypeOf(error).toEqualTypeOf<Error>() },
-	)
-	expectTypeOf(subscription.result).not.toBeAny()
-	expectTypeOf(subscription.result).toMatchTypeOf<
-		{
-			title: string
-			readonly messages: { body: string }[]
-		}[]
-	>()
 }
 void assertQueryTypes
+
+// @ts-expect-error Server-side subscriptions are not supported.
+void server.subscribe
 
 // @ts-expect-error Unknown collections are rejected.
 void server.query({ collection: "unknown" })

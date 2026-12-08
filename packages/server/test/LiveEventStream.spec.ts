@@ -18,7 +18,7 @@ import * as errore from "errore"
 import { EventSource } from "eventsource"
 import { expect, test, vi } from "vitest"
 import { createTandemEventStreamResponse, TandemServer } from "../src/index.js"
-import { TestTandemServerStorage } from "./TandemServerStorage.fixture.js"
+import { TestTandemStorage } from "./TandemStorage.fixture.js"
 
 type Event = { id: number; title: string; startAt: Date }
 type EventSchema = { events: Event }
@@ -44,7 +44,7 @@ test("server-sent pokes start pulls that deliver codec-backed changes", async ()
 	const server = new TandemServer({
 		schema,
 		relations: {},
-		storage: new TestTandemServerStorage<EventSchema>(),
+		storage: new TestTandemStorage<EventSchema>(),
 	})
 	cleanup.defer(() => server.close())
 	const event = {

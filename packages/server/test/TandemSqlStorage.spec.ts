@@ -14,8 +14,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest"
 import { TandemServer } from "../src/index.js"
 import { tandemMigrations } from "../src/sql.js"
 import {
-	TandemServerSqlStorage,
-	type TandemServerSqlStorageArgs,
+	TandemSqlStorage,
+	type TandemSqlStorageArgs,
 	type TandemSqlDialect,
 	type TandemSqlRow,
 } from "../src/sql.js"
@@ -30,9 +30,7 @@ const schema = defineSchema({
 	messages: collection<Schema["messages"]>({ fields: ["id", "body"] }),
 })
 
-const tables: Required<
-	NonNullable<TandemServerSqlStorageArgs<Schema>["tables"]>
-> = {
+const tables: Required<NonNullable<TandemSqlStorageArgs<Schema>["tables"]>> = {
 	tasks: {
 		table: "app_tasks",
 		idColumns: ["task_id"],
@@ -54,10 +52,7 @@ const tables: Required<
 	},
 }
 
-type SqlDatabase = Pick<
-	TandemServerSqlStorageArgs<Schema>,
-	"query" | "commit"
-> & {
+type SqlDatabase = Pick<TandemSqlStorageArgs<Schema>, "query" | "commit"> & {
 	close: () => Promise<void>
 }
 
@@ -125,7 +120,7 @@ for (const dialect of ["sqlite", "postgres", "mysql"] as const) {
 		`${dialect} existing tables`,
 		() => {
 			let db: SqlDatabase
-			let storage: TandemServerSqlStorage<Schema>
+			let storage: TandemSqlStorage<Schema>
 			let server: TandemServer<Schema, {}>
 
 			beforeAll(async () => {
@@ -144,7 +139,7 @@ for (const dialect of ["sqlite", "postgres", "mysql"] as const) {
 					"create table app_messages (conversation_id varchar(255), sequence integer, body text not null, primary key (conversation_id, sequence))",
 				])
 					await db.commit([{ sql, parameters: [] }])
-				storage = new TandemServerSqlStorage({ dialect, tables, ...db })
+				storage = new TandemSqlStorage({ dialect, tables, ...db })
 				await storage.migrate()
 				server = new TandemServer({ schema, relations: {}, storage })
 			})
@@ -289,7 +284,7 @@ for (const dialect of ["sqlite", "postgres", "mysql"] as const) {
 				const reopened = new TandemServer({
 					schema,
 					relations: {},
-					storage: new TandemServerSqlStorage({ dialect, tables, ...db }),
+					storage: new TandemSqlStorage({ dialect, tables, ...db }),
 				})
 				expect(await reopened.query({ collection: "tasks" })).toEqual([
 					{ id: "saved", text: "Durable record", done: false },
@@ -322,7 +317,7 @@ for (const dialect of ["sqlite", "postgres", "mysql"] as const) {
 				const restarted = new TandemServer({
 					schema,
 					relations: {},
-					storage: new TandemServerSqlStorage({ dialect, tables, ...db }),
+					storage: new TandemSqlStorage({ dialect, tables, ...db }),
 				})
 
 				// The response to mutation 1 was lost, so the client retries it.
@@ -416,7 +411,7 @@ for (const dialect of ["sqlite", "postgres", "mysql"] as const) {
 
 			test("reports a database outage as itself, not as a missing migration", async () => {
 				const outage = () => Promise.reject(new Error("ECONNREFUSED"))
-				const unreachable = new TandemServerSqlStorage({
+				const unreachable = new TandemSqlStorage({
 					dialect,
 					tables,
 					query: outage,

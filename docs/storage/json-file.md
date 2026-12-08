@@ -1,18 +1,18 @@
 # JSON file
 
-`TandemServerJsonFileStorage` persists application records and mutation acknowledgements in a local JSON file. It reads the stored tuples and writes the whole file on each commit. Use it for development and examples.
+`TandemJsonFileStorage` persists application records and mutation acknowledgements in a local JSON file. It reads the stored tuples and writes the whole file on each commit. Use it for development and examples.
 
 ```ts
 import {
 	TandemServer,
-	TandemServerJsonFileStorage,
+	TandemJsonFileStorage,
 } from "@tanishqkancharla/tandem-server"
 import { schema, type AppSchema } from "./schema"
 
 const server = new TandemServer({
 	schema,
 	relations: {},
-	storage: new TandemServerJsonFileStorage<AppSchema>({
+	storage: new TandemJsonFileStorage<AppSchema>({
 		filePath: "./data/tandem.json",
 	}),
 })

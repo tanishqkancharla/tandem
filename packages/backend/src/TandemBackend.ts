@@ -25,8 +25,14 @@ import type {
 	AnyRelations,
 	RuntimeSchemaDefinition,
 	SchemaToTupleSchema,
+	TandemStorageApi,
+	TandemStorageReadWrite,
 } from "@tanishqkancharla/tandem-core"
-import { tag, unreachable } from "@tanishqkancharla/tandem-core"
+import {
+	tag,
+	TandemStorageConflictError,
+	unreachable,
+} from "@tanishqkancharla/tandem-core"
 import {
 	collectionIdToTuple,
 	executeQueryAsync,
@@ -38,11 +44,7 @@ import {
 import type { ScanWindowRecord } from "@tanishqkancharla/tandem-core/internal"
 import type { TandemSyncEngineApi } from "@tanishqkancharla/tandem-sync"
 import * as errore from "errore"
-import {
-	AsyncTupleDatabase,
-	AsyncTupleDatabaseClient,
-	subscribeQueryAsync,
-} from "tuple-database"
+import { AsyncTupleDatabase, AsyncTupleDatabaseClient } from "tuple-database"
 import type {
 	AsyncTupleRootTransactionApi,
 	AsyncTupleStorageApi,
@@ -55,12 +57,10 @@ import {
 } from "./recordFingerprint.js"
 import { TandemBackendError } from "./TandemBackendError.js"
 import { TandemBackendTransaction } from "./TandemBackendTransaction.js"
-import {
-	TandemStorageConflictError,
-	type TandemClientTuple,
-	type TandemTuple,
-	type TandemBackendStorageApi,
-} from "./storage/TandemBackendStorage.js"
+import type {
+	TandemClientAckTuple,
+	TandemStorageTuple,
+} from "./storage/TandemStorageTuple.js"
 
 export type TandemBackendArgs<
 	Schema extends AnySchema,
@@ -70,7 +70,7 @@ export type TandemBackendArgs<
 > = {
 	schema: RuntimeSchemaDefinition<Schema>
 	relations: Relations
-	storage: TandemBackendStorageApi<NoInfer<Schema>>
+	storage: TandemStorageApi<TandemStorageTuple<NoInfer<Schema>>>
 	mutators?: Mutators
 	hooks?: (
 		request: RequestContext | undefined,
@@ -82,15 +82,6 @@ export type TandemBackendArgs<
 	 * fallback pulls.
 	 */
 	engine?: TandemSyncEngineApi<NoInfer<Schema>>
-}
-
-export type TandemBackendSubscription<Result> = {
-	result: Result
-	destroy: () => void
-}
-
-export type TandemBackendSubscriptionOptions = {
-	onError?: (error: Error) => void
 }
 
 type SyncedRecordKey<
@@ -195,7 +186,7 @@ function rejectionMessage(error: unknown) {
 const maxTransactionAttempts = 10
 
 type TupleClient<Schema extends AnySchema> = AsyncTupleDatabaseClient<
-	TandemTuple<Schema>
+	TandemStorageTuple<Schema>
 >
 
 /**
@@ -285,7 +276,8 @@ function isStorageFailure(error: unknown): boolean {
 }
 
 function tandemStorageToTupleDatabaseStorage<Schema extends AnySchema>(
-	storage: TandemBackendStorageApi<Schema>,
+	storage: TandemStorageReadWrite<TandemStorageTuple<Schema>>,
+	close: () => Promise<void> = () => Promise.resolve(),
 ): AsyncTupleStorageApi {
 	const mark = (cause: unknown) => {
 		if (typeof cause === "object" && cause !== null) storageFailures.add(cause)
@@ -294,8 +286,10 @@ function tandemStorageToTupleDatabaseStorage<Schema extends AnySchema>(
 	return {
 		scan: (args) => storage.scan(args).catch(mark),
 		commit: (writes) =>
-			storage.commit(writes as WriteOps<TandemTuple<Schema>>).catch(mark),
-		close: () => storage.close(),
+			storage
+				.commit(writes as WriteOps<TandemStorageTuple<Schema>>)
+				.catch(mark),
+		close,
 	}
 }
 
@@ -321,20 +315,15 @@ export class TandemBackend<
 		Mutators,
 		RequestContext
 	>["hooks"]
-	private readonly subscriptions = new Set<() => void>()
 	private readonly views = new Map<ClientId, PullView<Schema>>()
 	private readonly engine?: TandemSyncEngineApi<Schema>
-	private readonly storage: TandemBackendStorageApi<Schema>
+	private readonly storage: TandemStorageApi<TandemStorageTuple<Schema>>
 	private readonly database: AsyncTupleDatabase
 	private readonly tupleDb: TupleClient<Schema>
 	private readonly rng?: RngApi
-	private readonly unsubscribeStorage?: () => void
 	// Identifies this instance's server-owned named mutations to their hooks.
 	private readonly instanceId: string
 	private directMutationId = 0
-	// Set while this instance commits, to tell its own writes from others'.
-	private committing = false
-	private closed = false
 	// Tuple transactions batch writes but do not snapshot reads or serialize
 	// asynchronous storage commits. Without storage transactions, order sync
 	// reads and commits here.
@@ -358,25 +347,14 @@ export class TandemBackend<
 		this.instanceId = args.rng?.randomId() ?? crypto.randomUUID()
 		this.storage = args.storage
 		this.database = new AsyncTupleDatabase(
-			tandemStorageToTupleDatabaseStorage(args.storage),
+			tandemStorageToTupleDatabaseStorage(args.storage, () =>
+				args.storage.close(),
+			),
 			{ rng: args.rng },
 		)
-		this.tupleDb = new AsyncTupleDatabaseClient<TandemTuple<Schema>>(
+		this.tupleDb = new AsyncTupleDatabaseClient<TandemStorageTuple<Schema>>(
 			this.database,
 		)
-		this.unsubscribeStorage = args.storage.subscribe?.(() => {
-			// This instance tells the engine about its own commits.
-			if (this.closed || this.committing) return
-			void this.engine?.invalidateAll().catch(reportEngineFailure)
-		})
-	}
-
-	private get recordDb() {
-		// Query APIs retain full ["record", ...] keys. This is the same client,
-		// narrowed for those APIs, not a subspace that strips the record prefix.
-		return this.tupleDb as unknown as AsyncTupleDatabaseClient<
-			SchemaToTupleSchema<Schema>
-		>
 	}
 
 	transact(): TandemBackendTransaction<Schema, Relations> {
@@ -512,7 +490,7 @@ export class TandemBackend<
 	 */
 	private async atomically<Result>(
 		work: (db: TupleClient<Schema>) => Promise<Result>,
-		operation: "push" | "pull" | "commit",
+		operation: "push" | "pull" | "commit" | "query",
 	): Promise<Result | TandemBackendError> {
 		if (!this.storage.transaction) return this.queued(() => work(this.tupleDb))
 		for (let attempt = 1; ; attempt++) {
@@ -538,7 +516,7 @@ export class TandemBackend<
 						// Rejecting is how a storage transaction rolls back.
 						throw value
 					},
-					{ readOnly: operation === "pull" },
+					{ readOnly: operation === "pull" || operation === "query" },
 				)
 				.catch((cause: unknown) =>
 					failed !== undefined && cause === failed
@@ -554,12 +532,6 @@ export class TandemBackend<
 						...(writes.remove ?? []),
 					])
 						this.database.log.write(undefined, tuple)
-				// Server subscriptions watch this instance's shared tuple database.
-				for (const writes of written)
-					await this.database.reactivity.emit(
-						this.database.reactivity.computeReactivityEmits(writes),
-						this.rng?.randomId() ?? crypto.randomUUID(),
-					)
 				return result
 			}
 			if (
@@ -589,55 +561,22 @@ export class TandemBackend<
 	async query<Query extends RelationalQuery<Schema, Relations>>(
 		query: Query,
 	): Promise<RelationalQueryResult<Schema, Relations, Query>> {
-		const result = await this.runQuery(this.recordDb, query, "query")
+		// One snapshot, so a query never sees part of a concurrent commit.
+		const result = await this.atomically(
+			(db) =>
+				this.runQuery(
+					db as unknown as AsyncTupleDatabaseClient<
+						SchemaToTupleSchema<Schema>
+					>,
+					query,
+				),
+			"query",
+		)
 		if (result instanceof Error) throw result
 		return result
 	}
 
-	async subscribe<Query extends RelationalQuery<Schema, Relations>>(
-		query: Query,
-		callback: (result: RelationalQueryResult<Schema, Relations, Query>) => void,
-		options: TandemBackendSubscriptionOptions = {},
-	): Promise<
-		TandemBackendSubscription<RelationalQueryResult<Schema, Relations, Query>>
-	> {
-		const subscription = await subscribeQueryAsync(
-			this.recordDb,
-			(db) => this.runQuery(db, query, "subscribe"),
-			(result) => {
-				if (result instanceof Error) {
-					if (options.onError) options.onError(result)
-					else console.error(result)
-					return
-				}
-				callback(result)
-			},
-		).catch(
-			(cause) => new TandemBackendError({ operation: "subscribe", cause }),
-		)
-
-		if (subscription instanceof Error) throw subscription
-		if (subscription.result instanceof Error) {
-			subscription.destroy()
-			throw subscription.result
-		}
-
-		let destroyed = false
-		const destroy = () => {
-			if (destroyed) return
-			destroyed = true
-			subscription.destroy()
-			this.subscriptions.delete(destroy)
-		}
-		this.subscriptions.add(destroy)
-
-		return { result: subscription.result, destroy }
-	}
-
 	async close(): Promise<void> {
-		this.closed = true
-		this.unsubscribeStorage?.()
-		for (const destroy of this.subscriptions) destroy()
 		this.views.clear()
 
 		const result = await this.tupleDb
@@ -649,7 +588,6 @@ export class TandemBackend<
 	private runQuery<Query extends RelationalQuery<Schema, Relations>>(
 		db: ReadOnlyAsyncTupleDatabaseClientApi<SchemaToTupleSchema<Schema>>,
 		query: Query,
-		operation: "query" | "subscribe",
 	): Promise<
 		TandemBackendError | RelationalQueryResult<Schema, Relations, Query>
 	> {
@@ -657,7 +595,7 @@ export class TandemBackend<
 			db,
 			this.relations,
 			query,
-		).catch((cause) => new TandemBackendError({ operation, cause }))
+		).catch((cause) => new TandemBackendError({ operation: "query", cause }))
 	}
 
 	private async applyPush(
@@ -851,7 +789,7 @@ export class TandemBackend<
 		// Narrow before selecting the namespace: tuple-database cannot resolve
 		// subspace types through the generic application-record union.
 		const clientTx = (
-			tupleTx as unknown as AsyncTupleRootTransactionApi<TandemClientTuple>
+			tupleTx as unknown as AsyncTupleRootTransactionApi<TandemClientAckTuple>
 		).subspace(["client"])
 		const acknowledge = (mutationId: MutationId) => {
 			const staged = errore.try(() =>
@@ -879,7 +817,7 @@ export class TandemBackend<
 		operation: "push" | "pull",
 	) {
 		const metadata = (
-			db as unknown as AsyncTupleDatabaseClient<TandemClientTuple>
+			db as unknown as AsyncTupleDatabaseClient<TandemClientAckTuple>
 		).subspace(["client"])
 		const client = await metadata
 			.get([clientId])
@@ -966,12 +904,8 @@ export class TandemBackend<
 		operation: "push" | "commit",
 	): Promise<TandemBackendError | CollectionName<Schema>[] | undefined> {
 		const writes = transaction.recordWrites()
-		this.committing = true
 		const hasWrites = await transaction
 			.commit()
-			.finally(() => {
-				this.committing = false
-			})
 			.catch((cause) => new TandemBackendError({ operation, cause }))
 		if (hasWrites instanceof Error) return hasWrites
 		if (!hasWrites) return

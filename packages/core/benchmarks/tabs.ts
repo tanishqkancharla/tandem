@@ -22,7 +22,7 @@ import {
 } from "../src/tabs/TabEnvironment.js"
 import { Logger } from "../src/utils/Logger.js"
 import { TandemServer } from "../../server/src/TandemServer.js"
-import type { TandemTuple } from "../../backend/src/storage/TandemBackendStorage.js"
+import type { TandemStorageTuple } from "../../backend/src/storage/TandemStorageTuple.js"
 
 type Schema = { items: { id: string; value: number; text: string } }
 
@@ -43,7 +43,7 @@ const server = new TandemServer<Schema, {}>({
 	}),
 	relations: {},
 	storage: {
-		scan: async (args) => memory.scan(args) as TandemTuple<Schema>[],
+		scan: async (args) => memory.scan(args) as TandemStorageTuple<Schema>[],
 		commit: async (writes) => {
 			memory.commit(writes)
 		},
@@ -191,7 +191,10 @@ stableSubscription?.destroy()
 
 const percentile = (values: number[], fraction: number) => {
 	const sorted = values.toSorted((a, b) => a - b)
-	const index = Math.min(sorted.length - 1, Math.floor(sorted.length * fraction))
+	const index = Math.min(
+		sorted.length - 1,
+		Math.floor(sorted.length * fraction),
+	)
 	return Number(sorted[index]!.toFixed(3))
 }
 console.log(

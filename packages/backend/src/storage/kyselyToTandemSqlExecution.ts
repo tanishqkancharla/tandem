@@ -1,11 +1,11 @@
 import { CompiledQuery, type Kysely } from "kysely"
-import { TandemStorageConflictError } from "./TandemBackendStorage.js"
+import { TandemStorageConflictError } from "@tanishqkancharla/tandem-core"
 import type {
-	TandemServerSqlStorageArgs,
+	TandemSqlStorageArgs,
 	TandemSqlExecution,
 	TandemSqlRow,
 	TandemSqlStatement,
-} from "./TandemServerSqlStorage.js"
+} from "./TandemSqlStorage.js"
 
 /**
  * Error codes for a transaction the database aborted because a concurrent one
@@ -54,7 +54,7 @@ function execution(database: Kysely<unknown>): TandemSqlExecution {
 export function kyselyToTandemSqlExecution(
 	database: Kysely<unknown>,
 	dialect: "postgres" | "mysql",
-): Pick<TandemServerSqlStorageArgs<never>, "query" | "commit" | "transaction"> {
+): Pick<TandemSqlStorageArgs<never>, "query" | "commit" | "transaction"> {
 	return {
 		...execution(database),
 		transaction: (fn, { readOnly }) =>

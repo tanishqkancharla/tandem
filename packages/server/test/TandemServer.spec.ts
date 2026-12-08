@@ -20,7 +20,7 @@ import type {
 } from "@tanishqkancharla/tandem-core"
 import { assert, expect, expectTypeOf, test, vi } from "vitest"
 import { TandemServer } from "../src/index.js"
-import { TestTandemServerStorage } from "./TandemServerStorage.fixture.js"
+import { TestTandemStorage } from "./TandemStorage.fixture.js"
 
 type User = {
 	id: string
@@ -81,7 +81,7 @@ const relations = defineRelations(schema, ({ one, many }) => ({
 type TestRelations = typeof relations
 
 function createServer() {
-	const storage = new TestTandemServerStorage<TestSchema>()
+	const storage = new TestTandemStorage<TestSchema>()
 	const server = new TandemServer({ schema, relations, storage })
 	return { server, storage }
 }
@@ -362,22 +362,6 @@ test("compound prefix scans participate in read/write conflicts", async () => {
 	)
 })
 
-test("compound record writes invalidate query subscriptions", async () => {
-	const { server } = createServer()
-	const results: Entry[][] = []
-	const subscription = await server.subscribe(
-		{ collection: "entries" },
-		(result) => results.push(result),
-	)
-
-	const tx = server.transact()
-	tx.set("entries", { id: ["session-1", 1], body: "First" })
-	await server.commit(tx)
-
-	expect(results.at(-1)).toEqual([{ id: ["session-1", 1], body: "First" }])
-	subscription.destroy()
-})
-
 test("transaction queries include staged records and relations", async () => {
 	const { server } = createServer()
 	const tx = server.transact()
@@ -491,92 +475,6 @@ test("query supports scalar options and nested relations", async () => {
 		with: { owner: { select: { name: true } } },
 	})
 	expect(withOwner).toEqual([{ id: "thread-1", owner: { name: "Ada" } }])
-})
-
-test("subscriptions recompute for root and included records until destroyed", async () => {
-	const { server } = createServer()
-	await seed(server)
-	const results: unknown[] = []
-	const subscription = await server.subscribe(
-		{
-			collection: "threads",
-			where: { id: "thread-1" },
-			select: { title: true },
-			with: { messages: { select: { body: true } } },
-		},
-		(result) => results.push(result),
-	)
-
-	expect(subscription.result).toEqual([
-		{
-			title: "Alpha",
-			messages: [{ body: "First" }, { body: "Latest" }],
-		},
-	])
-
-	const rootUpdate = server.transact()
-	await rootUpdate.update("threads", "thread-1", { title: "Updated" })
-	await server.commit(rootUpdate)
-	expect(results.at(-1)).toMatchObject([{ title: "Updated" }])
-
-	const includedUpdate = server.transact()
-	await includedUpdate.update("messages", "message-1", { body: "Edited" })
-	await server.commit(includedUpdate)
-	expect(results.at(-1)).toMatchObject([
-		{ messages: [{ body: "Edited" }, { body: "Latest" }] },
-	])
-
-	const resultCount = results.length
-	subscription.destroy()
-	const afterDestroy = server.transact()
-	await afterDestroy.update("threads", "thread-1", { title: "Ignored" })
-	await server.commit(afterDestroy)
-	expect(results).toHaveLength(resultCount)
-})
-
-test("subscriptions reject initial reads and report recomputation failures", async () => {
-	const { server, storage } = createServer()
-	await seed(server)
-	storage.failNextScan(new Error("initial read failed"))
-	const initialCallbacks: unknown[] = []
-	await expect(
-		server.subscribe({ collection: "threads" }, (result) =>
-			initialCallbacks.push(result),
-		),
-	).rejects.toThrow("Tandem server subscribe failed")
-
-	const callbacks: unknown[] = []
-	const errors: Error[] = []
-	const subscription = await server.subscribe(
-		{ collection: "threads" },
-		(result) => callbacks.push(result),
-		{ onError: (error) => errors.push(error) },
-	)
-	const gate = storage.pauseNextCommit()
-	const update = server.transact()
-	update.set("threads", {
-		id: "thread-1",
-		ownerId: "user-1",
-		title: "Triggers recompute",
-		status: "open",
-		createdAt: 1,
-	})
-	const committed = server.commit(update)
-	await gate.entered
-	storage.failNextScan(new Error("recompute failed"))
-	gate.release()
-	await committed
-	expect(errors.at(-1)).toBeInstanceOf(Error)
-
-	const callbackCount = callbacks.length
-	await server.close()
-	expect(storage.closed).toBe(true)
-	const afterClose = server.transact()
-	afterClose.set("users", { id: "user-2", name: "Grace" })
-	await server.commit(afterClose)
-	subscription.destroy()
-	expect(callbacks).toHaveLength(callbackCount)
-	expect(initialCallbacks).toEqual([])
 })
 
 test("remote pushes preserve operation order and acknowledge the last mutation on every pull", async () => {
@@ -890,7 +788,7 @@ test("wire mutation decoding restores runtime fields and identities before serve
 	const server = new TandemServer({
 		schema: eventSchema,
 		relations: {},
-		storage: new TestTandemServerStorage<{ events: Event }>(),
+		storage: new TestTandemStorage<{ events: Event }>(),
 	})
 	const initial = {
 		id: 42,
@@ -1315,77 +1213,6 @@ test("pull returns unavailable on a storage failure and a later pull recovers", 
 		},
 	})
 	await server.close()
-})
-
-test("storage notifications preserve deletion history and release their listener on close", async () => {
-	const storage = new TestTandemServerStorage<TestSchema>()
-	const listeners = new Set<() => void>()
-	const server = new TandemServer({
-		schema,
-		relations,
-		storage: {
-			scan: (args) => storage.scan(args),
-			commit: (writes) => storage.commit(writes),
-			close: () => storage.close(),
-			subscribe: (onChange) => {
-				listeners.add(onChange)
-				return () => {
-					// A notification already queued by the backend may arrive during teardown.
-					onChange()
-					listeners.delete(onChange)
-				}
-			},
-		},
-	})
-	const clientId = tag<ClientId>("storage-notifications-client")
-	let pokes = 0
-	await server.connect({
-		clientId,
-		poke: () => {
-			pokes += 1
-			return Promise.resolve()
-		},
-	})
-	await server.connect({
-		clientId: tag<ClientId>("second-storage-notifications-client"),
-		poke: () => Promise.resolve(),
-	})
-	expect(listeners.size).toBe(1)
-	const onChange = [...listeners][0]!
-	await storage.commit({
-		set: [
-			{
-				key: ["record", "users", "user-1"],
-				value: { id: "user-1", name: "Ada" },
-			},
-		],
-	})
-	const scanWindow: ScanWindow<TestSchema> = [{ collection: "users" }]
-	const initial = await server.pull({ clientId, scanWindow })
-	assert(!("error" in initial))
-
-	// Duplicate notifications request pulls without discarding the prior keys or cookie.
-	await storage.commit({ remove: [["record", "users", "user-1"]] })
-	onChange()
-	onChange()
-	expect(pokes).toBe(2)
-	const changed = await server.pull({
-		clientId,
-		scanWindow,
-		cookie: initial.cookie,
-	})
-	assert(!("error" in changed))
-	expect(changed.patch).toEqual({
-		set: [],
-		remove: [{ collection: "users", id: "user-1" }],
-	})
-
-	// Close detaches the backend listener and ignores notifications once teardown starts.
-	await server.close()
-	expect(listeners.size).toBe(0)
-	expect(storage.closed).toBe(true)
-	onChange()
-	expect(pokes).toBe(2)
 })
 
 test("application commits poke connected clients until they disconnect or close", async () => {

@@ -11,7 +11,7 @@ import type {
 } from "@tanishqkancharla/tandem-core"
 import { assert, expect, test as baseTest } from "vitest"
 import { TandemServer } from "../src/index.js"
-import { TestTandemServerStorage } from "./TandemServerStorage.fixture.js"
+import { TestTandemStorage } from "./TandemStorage.fixture.js"
 
 type Thread = { id: string; title: string }
 type Message = {
@@ -58,7 +58,7 @@ const test = baseTest.extend<{
 		const server = new TandemServer({
 			schema,
 			relations,
-			storage: new TestTandemServerStorage<ChatSchema>(),
+			storage: new TestTandemStorage<ChatSchema>(),
 		})
 		await use(server)
 		await server.close()
@@ -155,10 +155,8 @@ test("a commit that shifts an offset window pokes the viewer, without naming uns
 
 test("an ordinary commit runs no viewer's query", async () => {
 	const reads = { scans: 0 }
-	class CountingStorage extends TestTandemServerStorage<ChatSchema> {
-		override scan(
-			args?: Parameters<TestTandemServerStorage<ChatSchema>["scan"]>[0],
-		) {
+	class CountingStorage extends TestTandemStorage<ChatSchema> {
+		override scan(args?: Parameters<TestTandemStorage<ChatSchema>["scan"]>[0]) {
 			reads.scans += 1
 			return super.scan(args)
 		}

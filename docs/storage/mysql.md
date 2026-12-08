@@ -1,6 +1,6 @@
 # MySQL
 
-`TandemServerMysqlStorage` syncs collections with existing MySQL tables through a `mysql2` pool. It uses the [shared SQL mapping](../sql.md#shared-sql-mapping) and atomic write batches.
+`TandemMysqlStorage` syncs collections with existing MySQL tables through a `mysql2` pool. It uses the [shared SQL mapping](../sql.md#shared-sql-mapping) and atomic write batches.
 
 The adapter is experimental. Read the [SQL limitations](../sql.md#sql-limitations) before choosing it, and install [Tandem's tables](../sql.md#tandems-tables).
 
@@ -27,11 +27,11 @@ Pass a callback pool, without calling `.promise()`:
 ```ts
 import mysql from "mysql2"
 import { TandemServer } from "@tanishqkancharla/tandem-server"
-import { TandemServerMysqlStorage } from "@tanishqkancharla/tandem-server/sql"
+import { TandemMysqlStorage } from "@tanishqkancharla/tandem-server/sql"
 import { schema } from "./schema"
 
 const pool = mysql.createPool(process.env.DATABASE_URL!)
-const storage = new TandemServerMysqlStorage({ schema, database: pool })
+const storage = new TandemMysqlStorage({ schema, database: pool })
 const server = new TandemServer({ schema, relations: {}, storage })
 ```
 

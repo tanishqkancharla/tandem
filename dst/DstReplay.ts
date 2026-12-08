@@ -1,6 +1,9 @@
 import { appendFileSync, writeFileSync } from "node:fs"
 import type { DstRunOptions } from "./DstSimulation.js"
-import type { TandemBackendStorageApi } from "@tanishqkancharla/tandem-server"
+import type {
+	TandemStorageApi,
+	TandemStorageTuple,
+} from "@tanishqkancharla/tandem-server"
 import type { DstSchema } from "./DstWorld.js"
 import { recoveryOutcome, type DstRecoveryResult } from "./DstRecovery.js"
 import { isDeepStrictEqual } from "node:util"
@@ -100,7 +103,7 @@ export type DstReplayResult = {
  */
 export async function replay(
 	artifact: DstArtifact,
-	serverStorage?: TandemBackendStorageApi<DstSchema>,
+	serverStorage?: TandemStorageApi<TandemStorageTuple<DstSchema>>,
 ): Promise<DstReplayResult> {
 	await using world = await DstWorld.start({
 		...artifact.options,

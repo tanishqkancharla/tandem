@@ -12,7 +12,7 @@ import {
 } from "@tanishqkancharla/tandem-core"
 import {
 	TandemServer,
-	TandemServerJsonFileStorage,
+	TandemJsonFileStorage,
 } from "@tanishqkancharla/tandem-server"
 import { convertToModelMessages, type LanguageModel, streamText } from "ai"
 import { MockLanguageModelV4, simulateReadableStream } from "ai/test"
@@ -112,7 +112,7 @@ class ChatServer {
 		this.tandem = new TandemServer({
 			schema,
 			relations: {},
-			storage: new TandemServerJsonFileStorage<ChatSchema>({ filePath }),
+			storage: new TandemJsonFileStorage<ChatSchema>({ filePath }),
 			mutators: chatMutators,
 			hooks: (session: Session | undefined) => ({
 				sendMessage: {

@@ -16,10 +16,10 @@ import pg from "pg"
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest"
 import { TandemBackend, TandemServer } from "../src/index.js"
 import {
-	TandemServerD1Storage,
-	TandemServerMysqlStorage,
-	TandemServerPostgresStorage,
-	TandemServerSqlStorage,
+	TandemD1Storage,
+	TandemMysqlStorage,
+	TandemPostgresStorage,
+	TandemSqlStorage,
 	type TandemSqlRow,
 } from "../src/sql.js"
 
@@ -55,10 +55,10 @@ const appendMutation = (text: string) => ({
 	mutator: { name: "append", args: { text } },
 })
 type Database = {
-	storage: () => TandemServerSqlStorage<Schema>
+	storage: () => TandemSqlStorage<Schema>
 	/** Storage over its own one-connection pool, as in a separate process. */
 	pooledStorage: () => {
-		storage: TandemServerSqlStorage<Schema>
+		storage: TandemSqlStorage<Schema>
 		close: () => Promise<void>
 	}
 	query: (sql: string) => Promise<TandemSqlRow[]>
@@ -77,9 +77,9 @@ async function database(
 		})
 		const db = await runtime.getD1Database("DB")
 		return {
-			storage: () => new TandemServerD1Storage({ schema, database: db }),
+			storage: () => new TandemD1Storage({ schema, database: db }),
 			pooledStorage: () => ({
-				storage: new TandemServerD1Storage({ schema, database: db }),
+				storage: new TandemD1Storage({ schema, database: db }),
 				close: () => Promise.resolve(),
 			}),
 			query: async (sql) => (await db.prepare(sql).all()).results,
@@ -91,14 +91,14 @@ async function database(
 			connectionString: process.env.TANDEM_POSTGRES_URL,
 		})
 		return {
-			storage: () => new TandemServerPostgresStorage({ schema, database: db }),
+			storage: () => new TandemPostgresStorage({ schema, database: db }),
 			pooledStorage: () => {
 				const pool = new pg.Pool({
 					connectionString: process.env.TANDEM_POSTGRES_URL,
 					max: 1,
 				})
 				return {
-					storage: new TandemServerPostgresStorage({ schema, database: pool }),
+					storage: new TandemPostgresStorage({ schema, database: pool }),
 					close: () => pool.end(),
 				}
 			},
@@ -108,14 +108,14 @@ async function database(
 	}
 	const db = mysql.createPool(process.env.TANDEM_MYSQL_URL!)
 	return {
-		storage: () => new TandemServerMysqlStorage({ schema, database: db }),
+		storage: () => new TandemMysqlStorage({ schema, database: db }),
 		pooledStorage: () => {
 			const pool = mysql.createPool({
 				uri: process.env.TANDEM_MYSQL_URL!,
 				connectionLimit: 1,
 			})
 			return {
-				storage: new TandemServerMysqlStorage({ schema, database: pool }),
+				storage: new TandemMysqlStorage({ schema, database: pool }),
 				close: () => pool.promise().end(),
 			}
 		},
@@ -470,7 +470,7 @@ test("rejects schemas without runtime field types before accessing the database"
 		tasks: collection<{ id: string; text: string }>({ fields: ["id", "text"] }),
 	})
 	// Invalid schema fails before any D1 binding can be used.
-	expect(
-		() => new TandemServerD1Storage({ schema, database: undefined! }),
-	).toThrow("use collection({ id: t.id(), ... })")
+	expect(() => new TandemD1Storage({ schema, database: undefined! })).toThrow(
+		"use collection({ id: t.id(), ... })",
+	)
 })

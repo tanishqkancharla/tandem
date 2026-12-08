@@ -196,16 +196,3 @@ test("a window set after the last connection closed is not kept for a reconnect"
 
 	expect(pokes).toEqual([1])
 })
-
-test("invalidateAll pokes every connected client", async ({
-	engine,
-	viewer,
-}) => {
-	const threads = await viewer("threads", [{ collection: "threads" }])
-	const messages = await viewer("messages", [{ collection: "messages" }])
-
-	await engine.invalidateAll()
-
-	expect(threads).toEqual([1])
-	expect(messages).toEqual([1])
-})

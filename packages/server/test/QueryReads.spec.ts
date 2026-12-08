@@ -7,8 +7,8 @@ import {
 } from "@tanishqkancharla/tandem-core"
 import type { ScanStorageArgs } from "tuple-database"
 import { assert, expect, test as baseTest } from "vitest"
-import { TandemServer, type TandemTuple } from "../src/index.js"
-import { TestTandemServerStorage } from "./TandemServerStorage.fixture.js"
+import { TandemServer, type TandemStorageTuple } from "../src/index.js"
+import { TestTandemStorage } from "./TandemStorage.fixture.js"
 
 type Author = { id: string; name: string }
 type Post = { id: string; authorId: string; title: string }
@@ -28,13 +28,13 @@ const relations = defineRelations(schema, ({ one, many }) => ({
 }))
 
 /** Counts the record tuples each storage scan returns. */
-class CountingStorage extends TestTandemServerStorage<BlogSchema> {
+class CountingStorage extends TestTandemStorage<BlogSchema> {
 	recordsRead = 0
 	scans = 0
 
 	override async scan(
 		args?: ScanStorageArgs,
-	): Promise<TandemTuple<BlogSchema>[]> {
+	): Promise<TandemStorageTuple<BlogSchema>[]> {
 		const tuples = await super.scan(args)
 		this.scans += 1
 		this.recordsRead += tuples.filter(({ key }) => key[0] === "record").length
