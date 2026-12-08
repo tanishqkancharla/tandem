@@ -49,13 +49,13 @@ Two deployment shapes come out of this:
 
 ## Implementation
 
-Phases 1 to 3 are on `main`. Phase 4 is on the `phase-4-stateless-backend` branch. Phases 5 to 8 are planned, and their names and APIs are proposed.
+Phases 1 to 3 are on `main`. Phases 4 and 5 are on the `phase-4-stateless-backend` branch. Phases 6 to 8 are planned, and their names and APIs are proposed.
 
 - [Phase 1: Durable client acks](01-phase-1-durable-acks.md) ✅: retries after a restart no longer apply a mutation twice on SQL storage.
 - [Phase 2: Data-less pokes](02-phase-2-dataless-pokes.md) ✅: pokes stop depending on revisions that one process numbers.
 - [Phase 3: Split backend and sync engine](03-phase-3-split.md) ✅: running mutators and holding connections become two classes with a small interface.
 - [Phase 4: Stateless backend](04-phase-4-stateless-backend.md) ✅: many backend instances can share one Postgres or MySQL database.
-- [Phase 5: Backend API cleanup](05-phase-5-backend-cleanup.md): removes `subscribe`, names the storage interface so the backend and engine can both use it, and defines `transaction` as the guarantee that storage isolates concurrent writers.
+- [Phase 5: Backend API cleanup](05-phase-5-backend-cleanup.md) ✅: removes `subscribe`, names the storage interface so the backend and engine can both use it, and defines `transaction` as the guarantee that storage isolates concurrent writers.
 - [Phase 6: Authentication](06-phase-6-auth.md): decides how push, pull, the engine connection, and backend-to-engine calls are authenticated.
 - [Phase 7: Backend handlers](07-phase-7-backend-handlers.md): one request handler for any fetch-based framework, an adapter for Node, and a matching client remote.
 - [Phase 8: Hosted sync engine](08-phase-8-hosted-engine.md): the engine runs as its own service, so serverless apps get live updates.
