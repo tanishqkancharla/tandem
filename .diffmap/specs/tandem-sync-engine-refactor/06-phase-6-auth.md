@@ -2,72 +2,109 @@
 
 ## Problem
 
-Tandem has no users or roles. The app authenticates every sync request and decides what each caller may read and write ([[docs/permissions.md]]). Today that works through one app endpoint: the engine runs in the same process, so the endpoint that checks push and pull also checks the event stream before calling `createTandemEventStreamResponse` ([[packages/sync/src/TandemEventStream.ts#createTandemEventStreamResponse]]).
+Tandem has no users or roles, and apps bring their own auth: cookie sessions, Better Auth, Clerk, Auth0, Supabase, or something custom. Today each app wires auth by hand into its sync endpoint ([[docs/permissions.md]]). That works only because the engine runs in the app's process, so the same endpoint can check the event stream.
 
-The split breaks that. On a serverless backend the client's connection goes to a hosted engine on another origin, which never sees the app's session. This must be decided before the split ships, because it shapes the handler API in [Phase 7](07-phase-7-backend-handlers.md) and the engine in [Phase 8](08-phase-8-hosted-engine.md). This page lays out the options; nothing is decided yet.
+After the split, a serverless app's clients connect to a hosted engine on another origin, which never sees the app's session. Three gaps exist even today:
 
-```mermaid [Four places that need a credential]
+1. **Nothing binds a client ID to a user.** Acknowledgements, views, and engine connections are keyed by `clientId`, and the docs ask every app to write its own `ownsClientId` check ([[docs/permissions.md#L23]]). A caller who learns another client's ID can push, pull, or receive pokes as that client.
+2. **Pull has no request context**, so read rules are ad hoc: the app rewrites the window itself before calling `pull`.
+3. **The engine pokes a client with no window on every commit** ([[packages/sync/src/TandemSyncEngine.ts#L109-L114]]), so an unauthorized connection sees every commit's timing.
+
+## How others do it
+
+Three patterns recur across sync and realtime products:
+
+| Pattern | Who | Fits | Cost |
+| --- | --- | --- | --- |
+| **App endpoint checks every request** | Replicache (push and pull are app endpoints), Zero (zero-cache forwards cookies or a bearer token to the app's query and mutate endpoints), Electric (app proxy), Hocuspocus and PartyKit (`onAuthenticate` hooks), Jazz's `authenticate(request)` | Any auth, including cookie and database sessions | Every app writes the check; a hosted service must call back or be proxied |
+| **App mints a service token** | Liveblocks (`authEndpoint`), PowerSync custom auth, InstantDB and Firebase custom tokens, Electric's gatekeeper | Any auth: the app's backend vouches for the user | Revocation waits for the token to expire unless the service is told |
+| **Service verifies the provider's JWT** | Convex, Triplit, Supabase Realtime, PowerSync, Jazz cloud, Zero (optional) | Clerk, Auth0, Supabase Auth, Firebase | Only JWT apps; `iss`, `aud`, `kid`, and JWKS setup are the most common complaints |
+
+Lessons that apply directly:
+
+- **Bind client identity on the server.** Replicache's launch checklist and Zero's 1.11.5 security advisories both come from client IDs that were not tied to a verified user. Zero added `ZERO_AUTH_REQUIRE_SERVER_USER_ID` for this, and it is off by default.
+- **Read rules are filters, not errors.** Zero returns an always-false filter rather than throwing; InstantDB filters results. Firebase's "rules are not filters" is a long-running source of confusion.
+- **Bound how long a connection outlives its auth.** Zero revalidates open connections every 300 seconds by default; Jazz requires an `expiresAt`. Hocuspocus has an open issue because revoked users keep editing until they reconnect.
+- **Browsers cannot send headers on `EventSource` or cross-origin WebSockets**, so a hosted engine gets a cookie on a shared domain or a short-lived token in the URL (Cloudflare's guidance, PartyKit's examples).
+
+Tandem's hosted engine only sends data-less pokes, while the app's backend owns push and pull. That is Replicache's split, so the app's backend should stay the only place that understands the app's auth.
+
+## Proposal
+
+The app writes one function. Tandem does the rest.
+
+```ts [The one function the app writes (proposed)]
+type TandemSession<Context> = {
+	/** Who is syncing: a user, or a user in a workspace. Opaque to Tandem. */
+	subject: string
+	/** Passed to mutator authorize hooks and to authorizeWindow. */
+	context: Context
+}
+
+// Read the app's own cookie, bearer token, or JWT; return a session or a Response to refuse.
+type Authenticate<Context> = (request: Request) => Promise<TandemSession<Context> | Response>
+```
+
+Because `authenticate` receives the raw `Request`, it works with any auth library. Helpers such as `fromJwt({ jwksUrl, audience })` can come later; they would only produce an `authenticate`.
+
+```mermaid [Who checks what]
 flowchart LR
-    C[TandemClient] -->|1. connect| E[TandemSyncEngine]
-    C -->|2. push, pull| B[TandemBackend in your handler]
-    B -->|3. setWindow, commit, disconnect| E
-    B --> DB[(Your database)]
+    C[Client] -->|push, pull: app credential| B[Backend: authenticate]
+    B -->|pull response: connect ticket| C
+    C -->|connect: ticket in URL| E[Engine: verifies ticket offline]
+    B -->|setWindow, commit, disconnect: shared secret| E
 ```
 
-| Edge | Today | Gap after the split |
-| --- | --- | --- |
-| 1. Client connects to the engine | The app's endpoint checks the session, then opens the stream | A hosted engine cannot read the app's session. `EventSource` cannot send headers, so a credential travels in the URL or in a cookie |
-| 2. Push and pull | The app checks the session. Push passes `context` to mutator hooks; pull takes none, so the app rewrites the window itself before `pull` | Read rules stay ad hoc, and every framework handler would repeat them |
-| 3. Backend calls the engine | In-process calls | Calls cross the network and need their own credential |
-| 4. Revoking access | The app aborts the stream's signal | The backend cannot reach a stream held by another service |
+**1. Push and pull.** The handler from [Phase 7](07-phase-7-backend-handlers.md) runs `authenticate` on every request. Tandem stores `subject` next to the client's acknowledgement in `tandem_clients`, on the client's first request, so a later request for that `clientId` with another subject gets `403`. The `ownsClientId` helper apps write today goes away.
 
-## 1. Connecting to a hosted engine
+**2. Read rules.** Pull takes the session's context, and one optional hook narrows the window before the read and before `setWindow`, so the engine only learns what the user may read:
 
-| Option | How it works | Cost |
-| --- | --- | --- |
-| **A. Backend-signed token** | Each pull returns a short-lived token, `{ clientId, exp }`, signed with a secret the backend and engine share (HMAC through Web Crypto). The client puts it in the event stream URL; the engine verifies it with no network call | The engine knows nothing about app auth. Revocation waits for the token to expire unless the backend also calls `disconnect` |
-| **B. Engine forwards credentials** | The engine passes the client's cookies or `Authorization` header to an app endpoint and connects only if the endpoint approves. Zero does this: zero-cache forwards cookies or a bearer token to the app's query and mutate endpoints ([Zero auth](https://zero.rocicorp.dev/docs/auth)) | One auth code path, but one HTTP call per connect and reconnect. Cookies only reach an engine on a subdomain of the app, with cookies set on the root domain |
-| **C. Engine verifies the app's JWT** | The engine checks the app's own JWT against a shared secret or a JWKS URL, then reads the client binding from a claim | No call per connect, but only for apps with JWT sessions, and the app must put the client ID or user in the token |
-
-For `TandemServer`, the engine runs in the app's process, so the app's endpoint keeps checking the stream as it does today, whichever option is picked.
-
-```ts [Option A, from the developer's side (proposed)]
-// Backend: the handler signs a connect token into each pull response
-createTandemHandler({ backend, context: authenticate, engineSecret })
-
-// Client: the remote reads the token from the pull and opens the stream with it
-new TandemClient({ remote: tandemHttpRemote({ url: "/api/tandem", engineUrl: SYNC_ENGINE_URL }) })
+```ts [Backend (proposed)]
+new TandemBackend({
+	schema, relations, storage, mutators, hooks,
+	authorizeWindow: (window, context) => window.map((query) => ({
+		...query, where: { ...query.where, workspaceId: context.workspaceId },
+	})), // or return an Error to refuse the pull with 403
+})
 ```
 
-## 2. Read access on pull
+**3. Connecting to a hosted engine.** Each pull response carries a ticket: `{ clientId, subject, exp }` signed with a key the backend and engine share, valid for 60 seconds. The client opens `ENGINE_URL/events?ticket=…`; the engine checks the signature and expiry without calling anyone. The URL is fetched again for each reconnect, and a stream connects only after a pull, which `ready` already does. With `TandemServer`, the stream is same-origin, so the handler runs `authenticate` on it directly and no ticket is needed.
 
-| Option | How it works |
-| --- | --- |
-| **a. App rewrites the window (today)** | The app checks and narrows the scan window before calling `pull`, including every relation include ([[docs/permissions.md#L50]]) |
-| **b. Pull context and a window hook** | `pull(args, { context })` mirrors push. A backend hook, `authorizeWindow(window, context)`, returns the allowed window or an `Error`, and runs before the read, the same way `authorize` hooks run before named mutations |
+**4. Backend to engine.** The same key, sent on every `setWindow`, `commit`, and `disconnect`.
 
-## 3. Backend-to-engine calls
+**5. Revocation.** `backend.revoke({ subject })` calls `engine.disconnect({ subject })`, which closes that user's streams at once. As a backstop, the engine closes every stream after 5 minutes, like Zero's revalidation; the client reconnects through a pull, which runs `authenticate` again. A revoked user is out within 5 minutes even if `disconnect` is lost.
 
-A secret the backend and engine share, sent on every call. The engine rejects calls without it. Option A can reuse the same secret.
+**6. Client.** The remote takes an optional `headers()` function for bearer-token apps; cookie apps pass nothing. A `401` calls `headers()` once more, then the client reports `needs-auth` and stops retrying. Downloaded data stays until the app closes the client, as today.
 
-## 4. Revoking access
+```ts [Wiring (proposed)]
+// App backend (Next.js route, serverless)
+export const { GET, POST } = createTandemHandler({ backend, authenticate, engine: { url: ENGINE_URL, key } })
 
-The engine gains `disconnect(clientId)`, which closes that client's streams. The backend calls it when the app reports that access ended. With option A, a revoked client cannot reconnect after its token expires, because its next pull fails authentication.
+// Engine service
+serve(toNodeHandler(createTandemSyncEngineHandler({ relations, key, allowedOrigins: [APP_ORIGIN] })))
 
-## Suggested starting point
+// Client
+tandemHttpRemote({ url: "/api/tandem", engineUrl: ENGINE_URL, headers: async () => ({ authorization: `Bearer ${await getToken()}` }) })
+```
 
-Not decided. A, b, a shared secret, and `disconnect` cover every deployment without making the engine understand the app's sessions. A also matches how the backend already learns the client's identity on each pull. B is the fallback if per-pull tokens turn out awkward for long-lived tabs.
+The engine also stops poking a connection that has no window yet. A ticketed connection always follows a pull, and a `TandemServer` client pulls on `ready`, so no client loses a poke it needs.
 
-Questions to answer before building:
+## Rejected alternatives
 
-1. Does the token bind only `clientId`, or also a user ID the engine checks again on reconnect?
-2. How long does a token live, and does the client refresh it with a pull before reconnecting?
-3. Does `authorizeWindow` narrow windows silently or reject them? Zero narrows: a query a user may not read returns no rows.
-4. Are anonymous clients allowed to connect?
+- **The engine verifies the app's credential (JWT or forwarded cookie).** It saves the ticket but works only for JWT apps, or needs a callback to the app on every connect, and puts app auth config in a second service. Worth adding later as a convenience for JWT providers, beside tickets.
+- **Proxy the event stream through the app's backend.** Every client edge would hit the app's own endpoint and nothing would be in a URL. Serverless functions cannot hold a stream, which is the reason the engine is hosted; this is only what `TandemServer` already does.
+
+## Open risks
+
+- **The ticket is in the URL**, so it reaches engine and proxy logs. It lives 60 seconds, names one client, and only opens a stream of data-less pokes. Making tickets single-use or adding a fetch-based stream that sends headers can come later if needed.
+- **A shared key lets anyone who holds it mint tickets.** That is fine when the app runs its own engine. A hosted cloud engine should verify with a public key instead, so the cloud cannot mint tickets ([deferred](09-deferred.md#engine-protocol-and-hosted-cloud)).
+- **`subject` in `tandem_clients`** is a new column, so this phase adds a migration ([Tandem's tables](10-tandems-tables.md)).
 
 ## Phase goals
 
-1. **Unauthenticated sync fails clearly.** Without a session, push and pull return `401`, and a connect without a valid credential is refused. The client reports that it needs authentication instead of retrying forever.
-2. **Reads follow the app's rules.** A user who may read only their own tasks never receives another user's task, through a pull or through a poke-triggered pull.
-3. **Revoked access stops pokes.** After the app revokes a user, their stream closes and later connects fail.
-4. **Verification.** A browser test covers each goal against `TandemServer` and against a hosted engine, with the backend and engine on different origins.
+1. **Any auth works with one function.** The examples authenticate with a cookie session and with a bearer JWT using the same `authenticate` signature, and neither writes client-ID checks.
+2. **Unauthenticated sync fails clearly.** Push and pull without a session return `401`, and a connect without a valid ticket is refused. The client reports `needs-auth` instead of retrying forever.
+3. **A stolen client ID is useless.** A second user pushing, pulling, or connecting with someone else's `clientId` gets `403` and no pokes.
+4. **Reads follow the app's rules.** A user who may read only their own workspace never receives another workspace's record, through a pull or a poke-triggered pull, and the engine never holds a window wider than `authorizeWindow` allowed.
+5. **Revoked access stops pokes.** After `backend.revoke`, the user's streams close, and if that call is lost they close within 5 minutes and cannot reconnect.
+6. **Verification.** Browser tests cover each goal against `TandemServer` and against a hosted engine on another origin. `dst/` adds a client that reuses another client's ID and checks that it is refused.

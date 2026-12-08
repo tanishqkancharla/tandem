@@ -43,7 +43,7 @@ Two deployment shapes come out of this:
 | Server-side reactive queries (`backend.subscribe`) | Dropped ([Phase 5](05-phase-5-backend-cleanup.md)) |
 | Notifying the engine of writes made outside Tandem | Deferred, but planned to come from the database itself ([deferred](09-deferred.md#database-change-notifications)). The current storage hook is removed in [Phase 5](05-phase-5-backend-cleanup.md) |
 | Scopes, Durable Objects, and actors | Deferred. One engine serves a deployment ([deferred](09-deferred.md#scopes-and-engine-routing)) |
-| Authentication across the three parts | Must be decided before shipping. Options are in [Phase 6](06-phase-6-auth.md) |
+| Authentication across the three parts | Proposed: the app writes one `authenticate(request)`; the backend binds client IDs to users and gives clients short-lived tickets for the hosted engine ([Phase 6](06-phase-6-auth.md)) |
 | Backend integrations | A great developer experience on any backend framework, with idiomatic entry points for the common ones ([Phase 7](07-phase-7-backend-handlers.md)) |
 | A versioned engine protocol or hosted cloud | Later ([deferred](09-deferred.md#engine-protocol-and-hosted-cloud)) |
 
@@ -56,7 +56,7 @@ Phases 1 to 3 are on `main`. Phases 4 and 5 are on the `phase-4-stateless-backen
 - [Phase 3: Split backend and sync engine](03-phase-3-split.md) ✅: running mutators and holding connections become two classes with a small interface.
 - [Phase 4: Stateless backend](04-phase-4-stateless-backend.md) ✅: many backend instances can share one Postgres or MySQL database.
 - [Phase 5: Backend API cleanup](05-phase-5-backend-cleanup.md) ✅: removes `subscribe`, names the storage interface so the backend and engine can both use it, and defines `transaction` as the guarantee that storage isolates concurrent writers.
-- [Phase 6: Authentication](06-phase-6-auth.md): decides how push, pull, the engine connection, and backend-to-engine calls are authenticated.
+- [Phase 6: Authentication](06-phase-6-auth.md): one `authenticate` function for any auth provider, client IDs bound to users, read rules on pull, and tickets for the hosted engine.
 - [Phase 7: Backend handlers](07-phase-7-backend-handlers.md): one request handler for any fetch-based framework, an adapter for Node, and a matching client remote.
 - [Phase 8: Hosted sync engine](08-phase-8-hosted-engine.md): the engine runs as its own service, so serverless apps get live updates.
 
