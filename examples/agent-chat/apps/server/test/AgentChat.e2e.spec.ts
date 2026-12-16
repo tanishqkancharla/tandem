@@ -335,6 +335,7 @@ class ChatServer {
 			await saveStatus("error")
 			return streamed
 		}
+		await checkStop()
 		await saveStatus(controller.signal.aborted ? "stopped" : "complete")
 	}
 }
