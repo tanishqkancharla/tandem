@@ -279,16 +279,8 @@ class ChatServer {
 			this.tandem.transaction((tx) => {
 				tx.set("messages", { ...reply, status, updatedAt: Date.now() })
 			})
-		// Clients treat a reply that stops saving for 15 seconds as failed.
-		const heartbeat = setInterval(
-			() => void saveStatus("streaming").catch(console.error),
-			5_000,
-		)
-		const stopHeartbeat = () => clearInterval(heartbeat)
-		this.stopTimers.add(stopHeartbeat)
-
 		// The stop button writes the client-owned run record, which the
-		// reply checks before it starts and after each saved chunk.
+		// reply checks before it starts, after each saved chunk, and on each heartbeat.
 		const controller = new AbortController()
 		const checkStop = async () => {
 			const [run] = await this.tandem.query({
@@ -297,6 +289,24 @@ class ChatServer {
 			})
 			if (run?.stopRequested) controller.abort()
 		}
+		// Clients treat a reply that stops saving for 15 seconds as failed.
+		let finished = false
+		const heartbeat = setInterval(
+			() =>
+				void checkStop()
+					.then(() =>
+						finished || controller.signal.aborted
+							? undefined
+							: saveStatus("streaming"),
+					)
+					.catch(console.error),
+			5_000,
+		)
+		const stopHeartbeat = () => {
+			finished = true
+			clearInterval(heartbeat)
+		}
+		this.stopTimers.add(stopHeartbeat)
 		await checkStop()
 
 		const thread = await this.tandem.query(threadQuery(userMessage.threadId))
