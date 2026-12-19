@@ -409,8 +409,7 @@ export class TandemBackend<
 		const definition = this.registered(name)
 		if (definition instanceof Error) throw definition
 		if (!definition) throw new Error(`Unknown mutator ${name}`)
-		const args = await validateMutatorArgs(name, definition.args, input)
-		if (args instanceof Error) throw args
+		let args: unknown
 		// The instance ID keeps these unique across instances; a retry keeps both.
 		const context: ServerMutatorContext = {
 			location: "server",
@@ -418,28 +417,41 @@ export class TandemBackend<
 			clientId: this.instanceId as unknown as ClientId,
 			mutationId: tag<MutationId>(++this.directMutationId),
 		}
-		const collections = await this.atomically(async (db) => {
-			const tupleTx = db.transact(this.rng?.randomId())
-			const transaction = new TandemBackendTransaction(tupleTx, this.relations)
-			const ran = await Promise.resolve()
-				.then(async () => {
-					const authorized = await definition.authorize?.(
-						transaction,
-						args,
-						context,
-					)
-					if (authorized instanceof Error) return authorized
-					return definition.run(transaction, args, context)
-				})
-				.catch(
-					(cause: unknown) => new MutatorRunError({ mutator: name, cause }),
+		const collections = await this.atomically(
+			async (db) => {
+				const tupleTx = db.transact(this.rng?.randomId())
+				const transaction = new TandemBackendTransaction(
+					tupleTx,
+					this.relations,
 				)
-			if (ran instanceof Error) {
-				await tupleTx.cancel().catch(() => undefined)
-				return ran
-			}
-			return this.commitTupleTransaction(tupleTx, "commit")
-		}, "commit")
+				const ran = await Promise.resolve()
+					.then(async () => {
+						const authorized = await definition.authorize?.(
+							transaction,
+							args,
+							context,
+						)
+						if (authorized instanceof Error) return authorized
+						return definition.run(transaction, args, context)
+					})
+					.catch(
+						(cause: unknown) => new MutatorRunError({ mutator: name, cause }),
+					)
+				if (ran instanceof Error) {
+					await tupleTx.cancel().catch(() => undefined)
+					return ran
+				}
+				return this.commitTupleTransaction(tupleTx, "commit")
+			},
+			"commit",
+			async () => {
+				// Reserve queue position on non-transactional storage before awaiting
+				// validation, and validate once before opening a storage transaction.
+				const parsed = await validateMutatorArgs(name, definition.args, input)
+				if (parsed instanceof Error) return parsed
+				args = parsed
+			},
+		)
 		if (collections instanceof Error) throw collections
 		await this.announce(collections, undefined)
 		if (definition.afterCommit)

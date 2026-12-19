@@ -572,3 +572,22 @@ test("coordinated tabs forward named calls, refusals, and retried pushes", async
 	await follower.disconnect()
 	opened[1]!.tab.close()
 })
+
+test("queued named mutations run before a subsequent server transaction", async () => {
+	const server = new TandemServer({
+		schema,
+		relations: {},
+		storage: new TestTandemStorage<TodoSchema>(),
+		mutators: { addTodo: todoMutators.addTodo },
+	})
+	const order: string[] = []
+
+	const first = server.mutate.addTodo({ id: "todo-1", text: "First" })
+	const second = server.transaction(async (tx) => {
+		order.push((await tx.get("todos", "todo-1")) ? "saw-todo-1" : "missing")
+	})
+	await Promise.all([first, second])
+
+	expect(order).toEqual(["saw-todo-1"])
+	await server.close()
+})
