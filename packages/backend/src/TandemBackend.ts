@@ -282,7 +282,6 @@ function isStorageFailure(error: unknown): boolean {
 
 function tandemStorageToTupleDatabase<Schema extends AnySchema>(
 	storage: TandemStorageReadWrite<TandemStorageTuple<Schema>>,
-	close: () => Promise<void> = () => Promise.resolve(),
 ): AsyncTupleDatabaseApi {
 	const mark = (cause: unknown) => {
 		if (typeof cause === "object" && cause !== null) storageFailures.add(cause)
@@ -297,7 +296,7 @@ function tandemStorageToTupleDatabase<Schema extends AnySchema>(
 		cancel: () => Promise.resolve(),
 		subscribe: () =>
 			Promise.reject(new Error("TandemBackend does not support subscriptions")),
-		close,
+		close: () => Promise.resolve(),
 	}
 }
 
@@ -326,7 +325,6 @@ export class TandemBackend<
 	private readonly views = new Map<ClientId, PullView<Schema>>()
 	private readonly engine?: TandemSyncEngineApi<Schema>
 	private readonly storage: TandemStorageApi<TandemStorageTuple<Schema>>
-	private readonly tupleDb: TupleClient<Schema>
 	private readonly rng?: RngApi
 	// Identifies this instance's server-owned named mutations to their hooks.
 	private readonly instanceId: string
@@ -353,9 +351,6 @@ export class TandemBackend<
 		this.rng = args.rng
 		this.instanceId = args.rng?.randomId() ?? crypto.randomUUID()
 		this.storage = args.storage
-		this.tupleDb = new AsyncTupleDatabaseClient<TandemStorageTuple<Schema>>(
-			tandemStorageToTupleDatabase(args.storage, () => args.storage.close()),
-		)
 	}
 
 	/**
@@ -497,17 +492,15 @@ export class TandemBackend<
 		work: (db: TupleClient<Schema>) => Promise<Result>,
 		operation: "push" | "pull" | "commit" | "query",
 	): Promise<Result | TandemBackendError> {
-		if (!this.storage.transaction) return this.queued(() => work(this.tupleDb))
+		const run = (storage: TandemStorageReadWrite<TandemStorageTuple<Schema>>) =>
+			work(new AsyncTupleDatabaseClient(tandemStorageToTupleDatabase(storage)))
+		if (!this.storage.transaction) return this.queued(() => run(this.storage))
 		for (let attempt = 1; ; attempt++) {
 			let failed: Result | undefined
 			const result = await this.storage
 				.transaction(
 					async (storage) => {
-						const value = await work(
-							new AsyncTupleDatabaseClient(
-								tandemStorageToTupleDatabase(storage),
-							),
-						)
+						const value = await run(storage)
 						if (!(value instanceof Error)) return value
 						failed = value
 						// Rejecting is how a storage transaction rolls back.
@@ -566,7 +559,7 @@ export class TandemBackend<
 	async close(): Promise<void> {
 		this.views.clear()
 
-		const result = await this.tupleDb
+		const result = await this.storage
 			.close()
 			.catch((cause) => new TandemBackendError({ operation: "close", cause }))
 		if (result instanceof Error) throw result
