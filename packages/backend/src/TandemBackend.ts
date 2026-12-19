@@ -44,10 +44,10 @@ import {
 import type { ScanWindowRecord } from "@tanishqkancharla/tandem-core/internal"
 import type { TandemSyncEngineApi } from "@tanishqkancharla/tandem-sync"
 import * as errore from "errore"
-import { AsyncTupleDatabase, AsyncTupleDatabaseClient } from "tuple-database"
+import { AsyncTupleDatabaseClient } from "tuple-database"
 import type {
+	AsyncTupleDatabaseApi,
 	AsyncTupleRootTransactionApi,
-	AsyncTupleStorageApi,
 	ReadOnlyAsyncTupleDatabaseClientApi,
 	WriteOps,
 } from "tuple-database"
@@ -280,10 +280,10 @@ function isStorageFailure(error: unknown): boolean {
 	return false
 }
 
-function tandemStorageToTupleDatabaseStorage<Schema extends AnySchema>(
+function tandemStorageToTupleDatabase<Schema extends AnySchema>(
 	storage: TandemStorageReadWrite<TandemStorageTuple<Schema>>,
 	close: () => Promise<void> = () => Promise.resolve(),
-): AsyncTupleStorageApi {
+): AsyncTupleDatabaseApi {
 	const mark = (cause: unknown) => {
 		if (typeof cause === "object" && cause !== null) storageFailures.add(cause)
 		throw cause
@@ -294,6 +294,9 @@ function tandemStorageToTupleDatabaseStorage<Schema extends AnySchema>(
 			storage
 				.commit(writes as WriteOps<TandemStorageTuple<Schema>>)
 				.catch(mark),
+		cancel: () => Promise.resolve(),
+		subscribe: () =>
+			Promise.reject(new Error("TandemBackend does not support subscriptions")),
 		close,
 	}
 }
@@ -350,14 +353,8 @@ export class TandemBackend<
 		this.rng = args.rng
 		this.instanceId = args.rng?.randomId() ?? crypto.randomUUID()
 		this.storage = args.storage
-		const database = new AsyncTupleDatabase(
-			tandemStorageToTupleDatabaseStorage(args.storage, () =>
-				args.storage.close(),
-			),
-			{ rng: args.rng },
-		)
 		this.tupleDb = new AsyncTupleDatabaseClient<TandemStorageTuple<Schema>>(
-			database,
+			tandemStorageToTupleDatabase(args.storage, () => args.storage.close()),
 		)
 	}
 
@@ -506,11 +503,11 @@ export class TandemBackend<
 			const result = await this.storage
 				.transaction(
 					async (storage) => {
-						const database = new AsyncTupleDatabase(
-							tandemStorageToTupleDatabaseStorage(storage),
-							{ rng: this.rng },
+						const value = await work(
+							new AsyncTupleDatabaseClient(
+								tandemStorageToTupleDatabase(storage),
+							),
 						)
-						const value = await work(new AsyncTupleDatabaseClient(database))
 						if (!(value instanceof Error)) return value
 						failed = value
 						// Rejecting is how a storage transaction rolls back.
