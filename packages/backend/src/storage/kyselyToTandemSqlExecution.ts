@@ -31,12 +31,25 @@ function isConflict(dialect: "postgres" | "mysql", error: unknown) {
 	return false
 }
 
-function execution(database: Kysely<unknown>): TandemSqlExecution {
+function classifyConflict(dialect: "postgres" | "mysql", cause: unknown) {
+	return isConflict(dialect, cause)
+		? new TandemStorageConflictError({ cause })
+		: cause
+}
+
+function execution(
+	database: Kysely<unknown>,
+	dialect: "postgres" | "mysql",
+): TandemSqlExecution {
 	const run = (
 		executor: Kysely<unknown>,
 		{ sql, parameters }: TandemSqlStatement,
 	) =>
-		executor.executeQuery<TandemSqlRow>(CompiledQuery.raw(sql, [...parameters]))
+		executor
+			.executeQuery<TandemSqlRow>(CompiledQuery.raw(sql, [...parameters]))
+			.catch((cause: unknown) => {
+				throw classifyConflict(dialect, cause)
+			})
 	return {
 		query: async (statement) => (await run(database, statement)).rows,
 		commit: async (statements) => {
@@ -56,22 +69,38 @@ export function kyselyToTandemSqlExecution(
 	dialect: "postgres" | "mysql",
 ): Pick<TandemSqlStorageArgs<never>, "query" | "commit" | "transaction"> {
 	return {
-		...execution(database),
-		transaction: (fn, { readOnly }) =>
-			database
-				.transaction()
-				// Postgres's repeatable read aborts the second writer of a row.
-				// InnoDB's does not, so MySQL writes need serializable; its
-				// repeatable read still gives reads one snapshot.
-				.setIsolationLevel(
-					dialect === "mysql" && !readOnly ? "serializable" : "repeatable read",
-				)
-				.setAccessMode(readOnly ? "read only" : "read write")
-				.execute((transaction) => fn(execution(transaction)))
-				.catch((cause: unknown) => {
-					throw isConflict(dialect, cause)
-						? new TandemStorageConflictError({ cause })
-						: cause
-				}),
+		...execution(database, dialect),
+		transaction: (fn, { readOnly }) => {
+			let callbackThrew = false
+			let callbackError: unknown
+			return (
+				database
+					.transaction()
+					// Postgres's repeatable read aborts the second writer of a row.
+					// InnoDB's does not, so MySQL writes need serializable; its
+					// repeatable read still gives reads one snapshot.
+					.setIsolationLevel(
+						dialect === "mysql" && !readOnly
+							? "serializable"
+							: "repeatable read",
+					)
+					.setAccessMode(readOnly ? "read only" : "read write")
+					.execute((transaction) =>
+						Promise.resolve()
+							.then(() => fn(execution(transaction, dialect)))
+							.catch((error: unknown) => {
+								callbackThrew = true
+								callbackError = error
+								throw error
+							}),
+					)
+					.catch((cause: unknown) => {
+						// Statement conflicts are already classified at run(); only classify
+						// database-level failures (such as BEGIN or COMMIT), never app throws.
+						if (callbackThrew && cause === callbackError) throw cause
+						throw classifyConflict(dialect, cause)
+					})
+			)
+		},
 	}
 }
