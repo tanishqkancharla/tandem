@@ -100,11 +100,11 @@ const liveTest = test.extend<{
 		await use(seen)
 	},
 	write: async ({ chat }, use) => {
-		await use(async (text) => {
-			const tx = chat.transact()
-			tx.set("messages", reply(text))
-			await chat.commit(tx)
-		})
+		await use((text) =>
+			chat.transaction((tx) => {
+				tx.set("messages", reply(text))
+			}),
+		)
 	},
 })
 

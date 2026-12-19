@@ -18,7 +18,7 @@ import * as errore from "errore"
 import { EventSource } from "eventsource"
 import { expect, test, vi } from "vitest"
 import { createTandemEventStreamResponse, TandemServer } from "../src/index.js"
-import { TestTandemServerStorage } from "./TandemServerStorage.fixture.js"
+import { TestTandemStorage } from "./TandemStorage.fixture.js"
 
 type Event = { id: number; title: string; startAt: Date }
 type EventSchema = { events: Event }
@@ -44,7 +44,7 @@ test("server-sent pokes start pulls that deliver codec-backed changes", async ()
 	const server = new TandemServer({
 		schema,
 		relations: {},
-		storage: new TestTandemServerStorage<EventSchema>(),
+		storage: new TestTandemStorage<EventSchema>(),
 	})
 	cleanup.defer(() => server.close())
 	const event = {
@@ -52,9 +52,9 @@ test("server-sent pokes start pulls that deliver codec-backed changes", async ()
 		title: "Launch",
 		startAt: new Date("2026-03-04T18:30:00.000Z"),
 	}
-	const tx = server.transact()
-	tx.set("events", event)
-	await server.commit(tx)
+	await server.transaction((tx) => {
+		tx.set("events", event)
+	})
 
 	const events = new AbortController()
 	const httpServer = http.createServer(async (request, response) => {
@@ -121,9 +121,9 @@ test("server-sent pokes start pulls that deliver codec-backed changes", async ()
 	)
 
 	// With no periodic pulls, only the poke's pull can deliver the new title.
-	const appendTx = server.transact()
-	appendTx.set("events", { ...event, title: event.title + " party" })
-	await server.commit(appendTx)
+	await server.transaction((appendTx) => {
+		appendTx.set("events", { ...event, title: event.title + " party" })
+	})
 	await vi.waitFor(
 		() =>
 			expect(client.query({ collection: "events" })).toEqual([

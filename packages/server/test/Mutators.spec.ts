@@ -18,7 +18,7 @@ import { InMemoryTabs } from "@tanishqkancharla/tandem-core/internal"
 import type { ScanStorageArgs, WriteOps } from "tuple-database"
 import { expect, test as baseTest, vi } from "vitest"
 import { TandemServer, type TandemBackendPushOptions } from "../src/index.js"
-import { TestTandemServerStorage } from "./TandemServerStorage.fixture.js"
+import { TestTandemStorage } from "./TandemStorage.fixture.js"
 
 type Todo = {
 	id: string
@@ -73,7 +73,7 @@ const todoMutators = defineMutators(schema, {
 })
 
 class TodoBackend {
-	readonly storage = new TestTandemServerStorage<TodoSchema>()
+	readonly storage = new TestTandemStorage<TodoSchema>()
 	readonly tandem: TandemServer<TodoSchema, {}, typeof todoMutators, string>
 	constructor() {
 		this.tandem = new TandemServer({
@@ -407,7 +407,7 @@ test("concurrent request hooks retain their own session after commit", async () 
 	const server = new TandemServer({
 		schema,
 		relations: {},
-		storage: new TestTandemServerStorage<TodoSchema>(),
+		storage: new TestTandemStorage<TodoSchema>(),
 		mutators: todoMutators,
 		hooks: (session: { user: string } | undefined) => ({
 			addTodo: {
@@ -458,7 +458,7 @@ test("a newer client receives a refusal from an older server registry", async ()
 	const oldServer = new TandemServer({
 		schema,
 		relations: {},
-		storage: new TestTandemServerStorage<TodoSchema>(),
+		storage: new TestTandemStorage<TodoSchema>(),
 		mutators: { addTodo: todoMutators.addTodo },
 	})
 	const client = new TandemClient({

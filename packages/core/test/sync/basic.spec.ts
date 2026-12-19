@@ -8,7 +8,7 @@ import {
 } from "@tanishqkancharla/tandem-core"
 import {
 	TandemServer,
-	TandemServerJsonFileStorage,
+	TandemJsonFileStorage,
 } from "@tanishqkancharla/tandem-server"
 import * as errore from "errore"
 import { describe, expect, vi } from "vitest"
@@ -75,11 +75,7 @@ const schemaSyncTest = test.extend<{
 })
 
 const externalStorageTest = test.extend<{
-	backingStorage: TandemServerJsonFileStorage<TestsSchema>
-	storageChanges: {
-		subscribe: (onChange: () => void) => () => void
-		notify: () => void
-	}
+	backingStorage: TandemJsonFileStorage<TestsSchema>
 	server: TandemServer<TestsSchema, {}>
 }>({
 	backingStorage: async ({}, use) => {
@@ -89,35 +85,16 @@ const externalStorageTest = test.extend<{
 		await using cleanup = new errore.AsyncDisposableStack()
 		cleanup.defer(() => fs.rm(directory, { recursive: true, force: true }))
 		await use(
-			new TandemServerJsonFileStorage({
+			new TandemJsonFileStorage({
 				filePath: path.join(directory, "storage.json"),
 			}),
 		)
 	},
-	storageChanges: async ({}, use) => {
-		const listeners = new Set<() => void>()
-		await use({
-			subscribe: (onChange) => {
-				listeners.add(onChange)
-				return () => {
-					listeners.delete(onChange)
-				}
-			},
-			notify: () => {
-				for (const onChange of listeners) onChange()
-			},
-		})
-	},
-	server: async ({ backingStorage, storageChanges }, use) => {
+	server: async ({ backingStorage }, use) => {
 		const server = new TandemServer<TestsSchema, {}>({
 			schema: testsRuntimeSchema,
 			relations: {},
-			storage: {
-				scan: (args) => backingStorage.scan(args),
-				commit: (writes) => backingStorage.commit(writes),
-				close: () => backingStorage.close(),
-				subscribe: storageChanges.subscribe,
-			},
+			storage: backingStorage,
 		})
 		await use(server)
 		await server.close()
@@ -126,8 +103,8 @@ const externalStorageTest = test.extend<{
 
 describe("TandemClient sync", () => {
 	externalStorageTest(
-		"storage notifications refresh both clients without manual pulls",
-		async ({ gatekeeper, backingStorage, storageChanges }) => {
+		"a poke after an outside write refreshes both clients without manual pulls",
+		async ({ gatekeeper, backingStorage, server }) => {
 			const { client1, client2 } = gatekeeper
 			const query = { collection: "todos" } as const
 			for (const client of [client1, client2]) {
@@ -138,7 +115,7 @@ describe("TandemClient sync", () => {
 			}
 			await gatekeeper.deactivateGatesAndSettle()
 
-			// A notification after external inserts prompts both clients to read storage.
+			// A poke after outside inserts prompts both clients to read storage.
 			const original = todo("a", { text: "Original" })
 			const removed = todo("b", { text: "Remove externally" })
 			await backingStorage.commit({
@@ -147,26 +124,26 @@ describe("TandemClient sync", () => {
 					value,
 				})),
 			})
-			storageChanges.notify()
+			void server.engine.commit(["todos"], undefined)
 			await expectQuery(client1, query).toResolveTo([original, removed])
 			await expectQuery(client2, query).toResolveTo([original, removed])
 
-			// Duplicate notifications preserve updates and deletion history.
+			// Duplicate pokes preserve updates and deletion history.
 			const updated = todo("a", { text: "External update", priority: 9 })
 			await backingStorage.commit({
 				set: [{ key: ["record", "todos", updated.id], value: updated }],
 				remove: [["record", "todos", removed.id]],
 			})
-			storageChanges.notify()
-			storageChanges.notify()
+			void server.engine.commit(["todos"], undefined)
+			void server.engine.commit(["todos"], undefined)
 			await expectQuery(client1, query).toResolveTo([updated])
 			await expectQuery(client2, query).toResolveTo([updated])
 		},
 	)
 
 	externalStorageTest(
-		"a storage notification during a pull refreshes again after the old response",
-		async ({ gatekeeper, backingStorage, storageChanges }) => {
+		"a poke during a pull refreshes again after the old response",
+		async ({ gatekeeper, backingStorage, server }) => {
 			const { client1 } = gatekeeper
 			const query = { collection: "todos" } as const
 			const original = todo("a", { text: "Before the pull" })
@@ -183,15 +160,15 @@ describe("TandemClient sync", () => {
 			await pull.continueTo("server")
 			pull.assertSentBy("server").assertWaitingFor("client1")
 
-			// The old response is held in flight while storage changes and notifies.
+			// The old response is held in flight while storage changes and the client is poked.
 			const updated = todo("a", { text: "Changed during the pull" })
 			await backingStorage.commit({
 				set: [{ key: ["record", "todos", updated.id], value: updated }],
 			})
-			storageChanges.notify()
+			void server.engine.commit(["todos"], undefined)
 			await pull.continueToCompletion()
 
-			// Delivering pending work must run a fresh pull, not discard the notification.
+			// Delivering pending work must run a fresh pull, not discard the poke.
 			await gatekeeper.deactivateGatesAndSettle()
 			await expectQuery(client1, query).toResolveTo([updated])
 		},
@@ -204,10 +181,10 @@ describe("TandemClient sync", () => {
 			const query = { collection: "todos" } as const
 			const original = todo("a", { text: "Original" })
 			const removed = todo("b", { text: "Remove externally" })
-			const seedTx = server.transact()
-			seedTx.set("todos", original)
-			seedTx.set("todos", removed)
-			await server.commit(seedTx)
+			await server.transaction((seedTx) => {
+				seedTx.set("todos", original)
+				seedTx.set("todos", removed)
+			})
 			for (const client of [client1, client2]) {
 				client.subscribe(query)
 				await (
@@ -493,9 +470,9 @@ test("a pull response that arrives after disconnect is not applied", async ({
 	await client.connect()
 
 	// The server answers a pull that was in flight when the client disconnected.
-	const tx = server.transact()
-	tx.set("todos", todo("late"))
-	await server.commit(tx)
+	await server.transaction((tx) => {
+		tx.set("todos", todo("late"))
+	})
 	hold = true
 	const started = pulls
 	const pulling = client.pullFromRemote()

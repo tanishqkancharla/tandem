@@ -12,7 +12,7 @@ import {
 } from "@tanishqkancharla/tandem-core"
 import {
 	TandemServer,
-	TandemServerJsonFileStorage,
+	TandemJsonFileStorage,
 } from "@tanishqkancharla/tandem-server"
 import { convertToModelMessages, type LanguageModel, streamText } from "ai"
 import { MockLanguageModelV4, simulateReadableStream } from "ai/test"
@@ -112,7 +112,7 @@ class ChatServer {
 		this.tandem = new TandemServer({
 			schema,
 			relations: {},
-			storage: new TandemServerJsonFileStorage<ChatSchema>({ filePath }),
+			storage: new TandemJsonFileStorage<ChatSchema>({ filePath }),
 			mutators: chatMutators,
 			hooks: (session: Session | undefined) => ({
 				sendMessage: {
@@ -247,17 +247,17 @@ class ChatServer {
 			for await (const delta of result.textStream)
 				await this.tandem.mutate.appendReply({ id, text: delta })
 		})().catch((cause) => new Error(`Reply ${id} failed`, { cause }))
-		const tx = this.tandem.transact()
-		await tx.update("messages", id, {
-			status:
-				streamed instanceof Error
-					? "error"
-					: controller.signal.aborted
-						? "stopped"
-						: "complete",
-			updatedAt: Date.now(),
-		})
-		await this.tandem.commit(tx)
+		await this.tandem.transaction((tx) =>
+			tx.update("messages", id, {
+				status:
+					streamed instanceof Error
+						? "error"
+						: controller.signal.aborted
+							? "stopped"
+							: "complete",
+				updatedAt: Date.now(),
+			}),
+		)
 		if (streamed instanceof Error) return streamed
 	}
 }

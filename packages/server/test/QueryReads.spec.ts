@@ -7,8 +7,8 @@ import {
 } from "@tanishqkancharla/tandem-core"
 import type { ScanStorageArgs } from "tuple-database"
 import { assert, expect, test as baseTest } from "vitest"
-import { TandemServer, type TandemTuple } from "../src/index.js"
-import { TestTandemServerStorage } from "./TandemServerStorage.fixture.js"
+import { TandemServer, type TandemStorageTuple } from "../src/index.js"
+import { TestTandemStorage } from "./TandemStorage.fixture.js"
 
 type Author = { id: string; name: string }
 type Post = { id: string; authorId: string; title: string }
@@ -28,13 +28,13 @@ const relations = defineRelations(schema, ({ one, many }) => ({
 }))
 
 /** Counts the record tuples each storage scan returns. */
-class CountingStorage extends TestTandemServerStorage<BlogSchema> {
+class CountingStorage extends TestTandemStorage<BlogSchema> {
 	recordsRead = 0
 	scans = 0
 
 	override async scan(
 		args?: ScanStorageArgs,
-	): Promise<TandemTuple<BlogSchema>[]> {
+	): Promise<TandemStorageTuple<BlogSchema>[]> {
 		const tuples = await super.scan(args)
 		this.scans += 1
 		this.recordsRead += tuples.filter(({ key }) => key[0] === "record").length
@@ -57,22 +57,22 @@ const test = baseTest.extend<{
 	server: async ({ storage }, use) => {
 		const server = new TandemServer({ schema, relations, storage })
 		// 50 authors with 10 posts each, and 2,000 comments.
-		const tx = server.transact()
-		for (let author = 0; author < 50; author++)
-			tx.set("authors", { id: `a${author}`, name: `Author ${author}` })
-		for (let post = 0; post < 500; post++)
-			tx.set("posts", {
-				id: `p${post}`,
-				authorId: `a${post % 50}`,
-				title: `Post ${post}`,
-			})
-		for (let comment = 0; comment < 2000; comment++)
-			tx.set("comments", {
-				id: `c${comment}`,
-				postId: `p${comment % 500}`,
-				body: `Comment ${comment}`,
-			})
-		await server.commit(tx)
+		await server.transaction((tx) => {
+			for (let author = 0; author < 50; author++)
+				tx.set("authors", { id: `a${author}`, name: `Author ${author}` })
+			for (let post = 0; post < 500; post++)
+				tx.set("posts", {
+					id: `p${post}`,
+					authorId: `a${post % 50}`,
+					title: `Post ${post}`,
+				})
+			for (let comment = 0; comment < 2000; comment++)
+				tx.set("comments", {
+					id: `c${comment}`,
+					postId: `p${comment % 500}`,
+					body: `Comment ${comment}`,
+				})
+		})
 		storage.reset()
 		await use(server)
 		await server.close()

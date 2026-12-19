@@ -71,11 +71,11 @@ insert into tandem_migrations (name) select '0001_clients'
   where not exists (select 1 from tandem_migrations where name = '0001_clients');
 ```
 
-This is the first migration in [Tandem's tables](07-tandems-tables.md) ([[3ac1548:packages/server/src/storage/tandemMigrations.ts#L59-L74]]), which covers how apps install it and how later phases add tables.
+This is the first migration in [Tandem's tables](10-tandems-tables.md) ([[3ac1548:packages/server/src/storage/tandemMigrations.ts#L59-L74]]), which covers how apps install it and how later phases add tables.
 
 ## Phase goals
 
-1. **Install the table.** Developers run `storage.migrate()` from a deploy script, or copy `tandemMigrations(dialect)` into Drizzle, Prisma, or D1 `schema.sql` ([Tandem's tables](07-tandems-tables.md)):
+1. **Install the table.** Developers run `storage.migrate()` from a deploy script, or copy `tandemMigrations(dialect)` into Drizzle, Prisma, or D1 `schema.sql` ([Tandem's tables](10-tandems-tables.md)):
 
 ```ts [Install Tandem's tables]
 import { tandemMigrations } from "@tanishqkancharla/tandem-server/sql"
@@ -114,7 +114,7 @@ MySQL and the Postgres driver tests skip here because the orb has no `TANDEM_MYS
 2. **Tandem's migrator.** New [[3ac1548:packages/server/src/storage/tandemMigrations.ts]] holds an append-only list of migrations compiled per dialect. `storage.migrate()` ([[3ac1548:packages/server/src/storage/TandemServerSqlStorage.ts#L213-L234]]) runs the missing ones; `tandemMigrations(dialect)` returns plain SQL to copy. Both record names in `tandem_migrations`.
 3. **Clear failures.** A failed statement checks `tandem_migrations` and throws `SQL storage is missing Tandem migrations 0001_clients; ...` when one is missing. If that read fails too, as during an outage, the original error stands ([[3ac1548:packages/server/src/storage/TandemServerSqlStorage.ts#L252-L267]]). The first build's `tandemMigrations.kysely()` and `.statements()` never shipped.
 4. **Tests.** Restart-and-retry, copy-then-migrate, missing-migration, and outage tests in [[3ac1548:packages/server/test/TandemServerSqlStorage.spec.ts#L300-L429]]. The SQL DST reopens storage every five commits through `RestartingSqlStorage` ([[3ac1548:dst/sql.spec.ts#L54-L81]]).
-5. **Example and docs.** The Cloudflare `schema.sql` is the `tandemMigrations("sqlite")` output, and its e2e test runs every statement in the file. Nine docs pages drop "acks live in memory" and point to [Tandem's tables](07-tandems-tables.md) in `docs/sql.md`.
+5. **Example and docs.** The Cloudflare `schema.sql` is the `tandemMigrations("sqlite")` output, and its e2e test runs every statement in the file. Nine docs pages drop "acks live in memory" and point to [Tandem's tables](10-tandems-tables.md) in `docs/sql.md`.
 
 ```changes
 3ac1548

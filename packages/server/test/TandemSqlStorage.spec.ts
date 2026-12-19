@@ -14,8 +14,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest"
 import { TandemServer } from "../src/index.js"
 import { tandemMigrations } from "../src/sql.js"
 import {
-	TandemServerSqlStorage,
-	type TandemServerSqlStorageArgs,
+	TandemSqlStorage,
+	type TandemSqlStorageArgs,
 	type TandemSqlDialect,
 	type TandemSqlRow,
 } from "../src/sql.js"
@@ -30,9 +30,7 @@ const schema = defineSchema({
 	messages: collection<Schema["messages"]>({ fields: ["id", "body"] }),
 })
 
-const tables: Required<
-	NonNullable<TandemServerSqlStorageArgs<Schema>["tables"]>
-> = {
+const tables: Required<NonNullable<TandemSqlStorageArgs<Schema>["tables"]>> = {
 	tasks: {
 		table: "app_tasks",
 		idColumns: ["task_id"],
@@ -54,10 +52,7 @@ const tables: Required<
 	},
 }
 
-type SqlDatabase = Pick<
-	TandemServerSqlStorageArgs<Schema>,
-	"query" | "commit"
-> & {
+type SqlDatabase = Pick<TandemSqlStorageArgs<Schema>, "query" | "commit"> & {
 	close: () => Promise<void>
 }
 
@@ -125,7 +120,7 @@ for (const dialect of ["sqlite", "postgres", "mysql"] as const) {
 		`${dialect} existing tables`,
 		() => {
 			let db: SqlDatabase
-			let storage: TandemServerSqlStorage<Schema>
+			let storage: TandemSqlStorage<Schema>
 			let server: TandemServer<Schema, {}>
 
 			beforeAll(async () => {
@@ -144,7 +139,7 @@ for (const dialect of ["sqlite", "postgres", "mysql"] as const) {
 					"create table app_messages (conversation_id varchar(255), sequence integer, body text not null, primary key (conversation_id, sequence))",
 				])
 					await db.commit([{ sql, parameters: [] }])
-				storage = new TandemServerSqlStorage({ dialect, tables, ...db })
+				storage = new TandemSqlStorage({ dialect, tables, ...db })
 				await storage.migrate()
 				server = new TandemServer({ schema, relations: {}, storage })
 			})
@@ -165,9 +160,9 @@ for (const dialect of ["sqlite", "postgres", "mysql"] as const) {
 				expect(await server.query({ collection: "tasks" })).toEqual([
 					{ id: "a", text: "Existing", done: false },
 				])
-				const tx = server.transact()
-				await tx.update("tasks", "a", { text: "Edited", done: true })
-				await server.commit(tx)
+				await server.transaction((tx) =>
+					tx.update("tasks", "a", { text: "Edited", done: true }),
+				)
 				expect(
 					await db.query({ sql: "select * from app_tasks", parameters: [] }),
 				).toEqual([
@@ -182,24 +177,24 @@ for (const dialect of ["sqlite", "postgres", "mysql"] as const) {
 			})
 
 			test("scans compound IDs in numeric order and deletes only the selected row", async () => {
-				const tx = server.transact()
-				for (const sequence of [2, 10, 1])
-					tx.set("messages", { id: ["room", sequence], body: `${sequence}` })
-				tx.set("messages", { id: ["other", 1], body: "other room" })
-				await server.commit(tx)
-				const read = server.transact()
-				expect(
-					await read.scan("messages", {
-						prefix: ["room"],
-						reverse: true,
-						limit: 2,
-					}),
-				).toEqual([
-					{ id: ["room", 10], body: "10" },
-					{ id: ["room", 2], body: "2" },
-				])
-				read.remove("messages", ["room", 2])
-				await server.commit(read)
+				await server.transaction((tx) => {
+					for (const sequence of [2, 10, 1])
+						tx.set("messages", { id: ["room", sequence], body: `${sequence}` })
+					tx.set("messages", { id: ["other", 1], body: "other room" })
+				})
+				await server.transaction(async (read) => {
+					expect(
+						await read.scan("messages", {
+							prefix: ["room"],
+							reverse: true,
+							limit: 2,
+						}),
+					).toEqual([
+						{ id: ["room", 10], body: "10" },
+						{ id: ["room", 2], body: "2" },
+					])
+					read.remove("messages", ["room", 2])
+				})
 				expect(await server.query({ collection: "messages" })).toHaveLength(3)
 				expect(
 					await db.query({
@@ -216,12 +211,14 @@ for (const dialect of ["sqlite", "postgres", "mysql"] as const) {
 						parameters: [],
 					},
 				])
-				const first = server.transact()
-				first.set("tasks", { id: "a", text: "Unique", done: false })
-				await server.commit(first)
-				const conflicting = server.transact()
-				conflicting.set("tasks", { id: "b", text: "Unique", done: true })
-				await expect(server.commit(conflicting)).rejects.toThrow()
+				await server.transaction((first) => {
+					first.set("tasks", { id: "a", text: "Unique", done: false })
+				})
+				await expect(
+					server.transaction((conflicting) => {
+						conflicting.set("tasks", { id: "b", text: "Unique", done: true })
+					}),
+				).rejects.toThrow()
 				expect(await server.query({ collection: "tasks" })).toEqual([
 					{ id: "a", text: "Unique", done: false },
 				])
@@ -282,14 +279,14 @@ for (const dialect of ["sqlite", "postgres", "mysql"] as const) {
 			})
 
 			test("reopens durable records and borrows the database lifetime", async () => {
-				const tx = server.transact()
-				tx.set("tasks", { id: "saved", text: "Durable record", done: false })
-				await server.commit(tx)
+				await server.transaction((tx) => {
+					tx.set("tasks", { id: "saved", text: "Durable record", done: false })
+				})
 				await server.close()
 				const reopened = new TandemServer({
 					schema,
 					relations: {},
-					storage: new TandemServerSqlStorage({ dialect, tables, ...db }),
+					storage: new TandemSqlStorage({ dialect, tables, ...db }),
 				})
 				expect(await reopened.query({ collection: "tasks" })).toEqual([
 					{ id: "saved", text: "Durable record", done: false },
@@ -315,14 +312,14 @@ for (const dialect of ["sqlite", "postgres", "mysql"] as const) {
 					],
 				})
 				expect(await server.push(setText(1, "First"))).toEqual({ ok: true })
-				const edit = server.transact()
-				await edit.update("tasks", "a", { text: "Later edit" })
-				await server.commit(edit)
+				await server.transaction((edit) =>
+					edit.update("tasks", "a", { text: "Later edit" }),
+				)
 				await server.close()
 				const restarted = new TandemServer({
 					schema,
 					relations: {},
-					storage: new TandemServerSqlStorage({ dialect, tables, ...db }),
+					storage: new TandemSqlStorage({ dialect, tables, ...db }),
 				})
 
 				// The response to mutation 1 was lost, so the client retries it.
@@ -416,7 +413,7 @@ for (const dialect of ["sqlite", "postgres", "mysql"] as const) {
 
 			test("reports a database outage as itself, not as a missing migration", async () => {
 				const outage = () => Promise.reject(new Error("ECONNREFUSED"))
-				const unreachable = new TandemServerSqlStorage({
+				const unreachable = new TandemSqlStorage({
 					dialect,
 					tables,
 					query: outage,

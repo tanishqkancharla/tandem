@@ -2,7 +2,7 @@
 
 ## Problem
 
-[[packages/server/src/TandemServer.ts#TandemServer]] does two jobs in one class: it runs mutators and pulls against storage, and it holds open connections and decides whom to poke. Both jobs share `syncClients` and the run queue. A serverless function can do the first job but not the second, because it cannot hold a connection past its request. Before the two jobs can run in different processes ([Phases 4](04-phase-4-stateless-backend.md) and [5](05-phase-5-remote-engine.md)), they need to stop sharing memory and talk through an interface small enough to send over HTTP.
+[[packages/server/src/TandemServer.ts#TandemServer]] does two jobs in one class: it runs mutators and pulls against storage, and it holds open connections and decides whom to poke. Both jobs share `syncClients` and the run queue. A serverless function can do the first job but not the second, because it cannot hold a connection past its request. Before the two jobs can run in different processes ([Phases 4](04-phase-4-stateless-backend.md) and [8](08-phase-8-hosted-engine.md)), they need to stop sharing memory and talk through an interface small enough to send over HTTP.
 
 The split changes no behavior, so it is safe to land alone. On its own it buys nothing for users; land it right before [Phase 4](04-phase-4-stateless-backend.md).
 
@@ -24,9 +24,9 @@ flowchart LR
 
 ## The interface
 
-The backend tells the engine two things: the window of each client's pull, and the collections each commit wrote. The engine needs no storage, schema, or database connection, which is what lets [Phase 5](05-phase-5-remote-engine.md) put it in another process. The engine pokes as today: a client whose window reads a collection the commit wrote, and the pusher, so it pulls its acknowledgement.
+The backend tells the engine two things: the window of each client's pull, and the collections each commit wrote. The engine needs no storage, schema, or database connection, which is what lets [Phase 8](08-phase-8-hosted-engine.md) put it in another process. The engine pokes as today: a client whose window reads a collection the commit wrote, and the pusher, so it pulls its acknowledgement.
 
-Collection names are all that rule reads. What the engine should receive per write, such as record keys or values, is an [open question](06-deferred.md#what-commits-tell-the-engine) to revisit; collections cover every phase through [Phase 5](05-phase-5-remote-engine.md).
+Collection names are all that rule reads. What the engine should receive per write, such as record keys or values, is an [open question](09-deferred.md#what-commits-tell-the-engine) to revisit; collections cover every phase through [Phase 8](08-phase-8-hosted-engine.md).
 
 ```ts [Backend, engine, and bundle (proposed)]
 interface TandemSyncEngineApi {
@@ -88,7 +88,7 @@ app.get("/api/tandem/events", (c) =>
 
 2. **One request handler.** `handleTandemRequest(backend, request, { context })` decodes push and pull with `MutationApi.codec`, passes `context` to both, and returns a `Response`. The todo and Cloudflare examples use it instead of their own decoding.
 3. **Engine tested alone.** The engine's tests drive `setWindow`, `commit`, and `connect` directly, with no storage.
-4. **Verification.** Existing server tests pass against `TandemServer` unchanged in behavior; live poke and event stream tests move to `packages/sync`; `dst/` models the engine as its own actor so [Phase 5](05-phase-5-remote-engine.md) can separate it.
+4. **Verification.** Existing server tests pass against `TandemServer` unchanged in behavior; live poke and event stream tests move to `packages/sync`; `dst/` models the engine as its own actor so [Phase 8](08-phase-8-hosted-engine.md) can separate it.
 
 ## Result
 
@@ -106,11 +106,11 @@ Pull counts differ by one because of timing. All suites pass: core 173, server 1
 
 Differences from the plan:
 
-- An earlier draft of this page had `commit` take records with keys and before-and-after values. A `before` value would cost a read per write, which Phase 2 removed, and nothing reads keys or values yet, so it takes collection names; the right per-write shape is an [open question](06-deferred.md#what-commits-tell-the-engine).
+- An earlier draft of this page had `commit` take records with keys and before-and-after values. A `before` value would cost a read per write, which Phase 2 removed, and nothing reads keys or values yet, so it takes collection names; the right per-write shape is an [open question](09-deferred.md#what-commits-tell-the-engine).
 - The engine has a third call, `invalidateAll()`, for storage notifications, which say only that something changed.
 - `pull` takes no `context`: nothing would read it yet.
 - `TandemSyncEngine` takes `onDisconnect`, which `TandemServer` wires to `backend.forget(clientId)`, so the backend's per-client diffs still last only as long as the client's connections.
-- DST runs the bundle, not a separately gated engine. In-process engine calls cannot fail or reorder, so gating them would test faults that cannot happen; [Phase 5](05-phase-5-remote-engine.md) makes them network calls.
+- DST runs the bundle, not a separately gated engine. In-process engine calls cannot fail or reorder, so gating them would test faults that cannot happen; [Phase 8](08-phase-8-hosted-engine.md) makes them network calls.
 - Storage adapters keep their `TandemServer*` names.
 - `@tanishqkancharla/tandem-server` re-exports both packages, so its imports and `/sql` entry are unchanged.
 

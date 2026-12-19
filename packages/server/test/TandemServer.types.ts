@@ -11,7 +11,7 @@ import type {
 	UpdateMutationOp,
 } from "@tanishqkancharla/tandem-core"
 import { expectTypeOf } from "vitest"
-import type { TandemBackendStorageApi } from "../src/index.js"
+import type { TandemStorageApi, TandemStorageTuple } from "../src/index.js"
 import { TandemServer } from "../src/index.js"
 // @ts-expect-error Tagged internal errors are not part of the package API.
 import type { TandemServerError } from "../src/index.js"
@@ -44,7 +44,7 @@ const relations = defineRelations(schema, ({ one, many }) => ({
 	},
 }))
 
-declare const storage: TandemBackendStorageApi<AppSchema>
+declare const storage: TandemStorageApi<TandemStorageTuple<AppSchema>>
 const server = new TandemServer({ schema, relations, storage })
 expectTypeOf(server).toEqualTypeOf<TandemServer<AppSchema, typeof relations>>()
 const remote: RemoteApi<AppSchema> = server
@@ -103,69 +103,88 @@ if ("error" in pullResponse) {
 	>()
 }
 
-const transaction = server.transact()
-expectTypeOf(server.commit(transaction)).toEqualTypeOf<Promise<void>>()
+// @ts-expect-error Split transact() / commit() was replaced by callback transaction().
+void server.transact
+// @ts-expect-error Split transact() / commit() was replaced by callback transaction().
+void server.commit
+
 expectTypeOf(
-	transaction.update("threads", "thread-1", { title: "Partial" }),
-).toEqualTypeOf<Promise<typeof transaction>>()
-void transaction.update("entries", ["session-1", 1], { body: "Partial" })
-// @ts-expect-error Update IDs stay correlated with the selected collection.
-void transaction.update("entries", "entry-1", { body: "Invalid" })
-// @ts-expect-error Update payload fields belong to the selected collection.
-void transaction.update("users", "user-1", { title: "Invalid" })
-// @ts-expect-error Update field values retain their runtime types.
-void transaction.update("threads", "thread-1", { rank: "Invalid" })
-// @ts-expect-error Record identity is not an editable field.
-void transaction.update("threads", "thread-1", { id: "thread-2" })
-// @ts-expect-error Update callbacks are replaced by explicit partial objects.
-void transaction.update("threads", "thread-1", () => ({ id: "thread-1" }))
+	server.transaction(async (transaction) => {
+		expectTypeOf(
+			transaction.update("threads", "thread-1", { title: "Partial" }),
+		).toEqualTypeOf<Promise<typeof transaction>>()
+		void transaction.update("entries", ["session-1", 1], { body: "Partial" })
+		// @ts-expect-error Update IDs stay correlated with the selected collection.
+		void transaction.update("entries", "entry-1", { body: "Invalid" })
+		// @ts-expect-error Update payload fields belong to the selected collection.
+		void transaction.update("users", "user-1", { title: "Invalid" })
+		// @ts-expect-error Update field values retain their runtime types.
+		void transaction.update("threads", "thread-1", { rank: "Invalid" })
+		// @ts-expect-error Record identity is not an editable field.
+		void transaction.update("threads", "thread-1", { id: "thread-2" })
+		// @ts-expect-error Update callbacks are replaced by explicit partial objects.
+		void transaction.update("threads", "thread-1", () => ({ id: "thread-1" }))
 
-// @ts-expect-error The underlying tuple transaction is an implementation detail.
-void transaction.tupleDbTx
+		// @ts-expect-error The underlying tuple transaction is an implementation detail.
+		void transaction.tupleDbTx
+		// @ts-expect-error Callback transactions commit automatically when the callback resolves.
+		void transaction.commit
+		// @ts-expect-error Callback transactions roll back by throwing.
+		void transaction.cancel
 
-void transaction.set("threads", {
-	id: "thread-1",
-	ownerId: "user-1",
-	title: "Typed",
-	rank: 1,
-})
+		transaction.set("threads", {
+			id: "thread-1",
+			ownerId: "user-1",
+			title: "Typed",
+			rank: 1,
+		})
 
-// @ts-expect-error Transaction collection names come from the server schema.
-void transaction.get("unknown", "record-1")
+		// @ts-expect-error Transaction collection names come from the server schema.
+		void transaction.get("unknown", "record-1")
 
-// @ts-expect-error Transaction IDs stay correlated with their collection.
-void transaction.get("threads", 1)
+		// @ts-expect-error Transaction IDs stay correlated with their collection.
+		void transaction.get("threads", 1)
 
-void transaction.get("entries", ["session-1", 1])
-void transaction.scan("entries", { prefix: ["session-1"] })
-void transaction.scan("entries", {
-	prefix: ["session-1", 1],
-	limit: 1,
-	reverse: true,
-})
+		void transaction.get("entries", ["session-1", 1])
+		void transaction.scan("entries", { prefix: ["session-1"] })
+		void transaction.scan("entries", {
+			prefix: ["session-1", 1],
+			limit: 1,
+			reverse: true,
+		})
 
-// @ts-expect-error Compound ID prefix parts retain their declared types.
-void transaction.scan("entries", { prefix: [1] })
+		// @ts-expect-error Compound ID prefix parts retain their declared types.
+		void transaction.scan("entries", { prefix: [1] })
 
-// @ts-expect-error A compound ID scan cannot exceed the ID tuple length.
-void transaction.scan("entries", { prefix: ["session-1", 1, "extra"] })
+		// @ts-expect-error A compound ID scan cannot exceed the ID tuple length.
+		void transaction.scan("entries", { prefix: ["session-1", 1, "extra"] })
 
-// @ts-expect-error Transaction records must match their collection value.
-void transaction.set("threads", { id: "thread-1", name: "Ada" })
+		// @ts-expect-error Transaction records must match their collection value.
+		void transaction.set("threads", { id: "thread-1", name: "Ada" })
 
-async function assertQueryTypes() {
-	const transactionResult = await transaction.query({
-		collection: "threads",
-		select: { title: true },
-		with: { owner: { select: { name: true } } },
-	})
-	expectTypeOf(transactionResult).toMatchTypeOf<
+		const transactionResult = await transaction.query({
+			collection: "threads",
+			select: { title: true },
+			with: { owner: { select: { name: true } } },
+		})
+		expectTypeOf(transactionResult).toMatchTypeOf<
+			{
+				title: string
+				readonly owner: { name: string } | null
+			}[]
+		>()
+		return transactionResult
+	}),
+).toMatchTypeOf<
+	Promise<
 		{
 			title: string
 			readonly owner: { name: string } | null
 		}[]
-	>()
+	>
+>()
 
+async function assertQueryTypes() {
 	const result = await server.query({
 		collection: "threads",
 		select: { id: true, title: true },
@@ -184,32 +203,11 @@ async function assertQueryTypes() {
 			readonly messages: { body: string }[]
 		}[]
 	>()
-
-	const subscription = await server.subscribe(
-		{
-			collection: "threads",
-			select: { title: true },
-			with: { messages: { select: { body: true } } },
-		},
-		(value) => {
-			expectTypeOf(value).toMatchTypeOf<
-				{
-					title: string
-					readonly messages: { body: string }[]
-				}[]
-			>()
-		},
-		{ onError: (error) => expectTypeOf(error).toEqualTypeOf<Error>() },
-	)
-	expectTypeOf(subscription.result).not.toBeAny()
-	expectTypeOf(subscription.result).toMatchTypeOf<
-		{
-			title: string
-			readonly messages: { body: string }[]
-		}[]
-	>()
 }
 void assertQueryTypes
+
+// @ts-expect-error Server-side subscriptions are not supported.
+void server.subscribe
 
 // @ts-expect-error Unknown collections are rejected.
 void server.query({ collection: "unknown" })

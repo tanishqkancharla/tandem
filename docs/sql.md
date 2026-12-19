@@ -24,7 +24,7 @@ export const schema = defineSchema({
 })
 ```
 
-Collection names match table names, field names match column names, and each table has an `id` primary key. The built-in mapping supports scalar string or number IDs and the builder's string, number, and boolean fields. The adapters take no per-collection overrides: if any collection lacks a field shape, such as `collection<Task>({ fields: [...] })`, or uses another field type, the constructor throws. For such schemas, use `TandemServerSqlStorage` with your own `query` and `commit` callbacks and an [explicit mapping](storage/custom.md#custom-sql-mappings).
+Collection names match table names, field names match column names, and each table has an `id` primary key. The built-in mapping supports scalar string or number IDs and the builder's string, number, and boolean fields. The adapters take no per-collection overrides: if any collection lacks a field shape, such as `collection<Task>({ fields: [...] })`, or uses another field type, the constructor throws. For such schemas, use `TandemSqlStorage` with your own `query` and `commit` callbacks and an [explicit mapping](storage/custom.md#custom-sql-mappings).
 
 Only mapped fields enter Tandem records or get updated. Other columns stay under application control; new rows still need values or database defaults for required unmapped columns. Tandem does not create or alter your tables, or add sync columns to them. See [Schema changes and client compatibility](migrations.md).
 
@@ -39,9 +39,9 @@ Install them before the server starts, in one of two ways. Both record each migr
 Run the missing migrations from a deploy script, not on every server start:
 
 ```ts
-import { TandemServerPostgresStorage } from "@tanishqkancharla/tandem-server/sql"
+import { TandemPostgresStorage } from "@tanishqkancharla/tandem-server/sql"
 
-const storage = new TandemServerPostgresStorage({ schema, database: pool })
+const storage = new TandemPostgresStorage({ schema, database: pool })
 await storage.migrate()
 await storage.close()
 ```
@@ -65,7 +65,9 @@ If a statement fails and `tandem_migrations` lacks a migration this release need
 
 These adapters are experimental.
 
-Run synced writes through one `TandemServer`, including backend jobs. Multiple servers sharing a database do not share the mutation queue, so two of them can apply the same mutation at once. Direct SQL updates appear on the next pull, but the adapters do not notify connected clients about them. They also do not install row policies or pass authenticated user context to the database; enforce [permissions](permissions.md) in your app.
+With PostgreSQL or MySQL, any number of servers can share one database, such as serverless functions that each build a `TandemBackend` per request. Each pushed mutation, server-named mutation, and `server.transaction(fn)` callback runs in its own transaction: PostgreSQL `REPEATABLE READ`, and MySQL `SERIALIZABLE`, because InnoDB's `REPEATABLE READ` does not abort conflicting updates. When two transactions write the same row, the database aborts one and Tandem reruns that mutation or callback on fresh data, up to 10 times; mutators and transaction callbacks therefore must not have effects outside their transaction, and `afterCommit` runs once, after the commit that succeeds. Each pull and `query` reads from one snapshot. Two writers that each read one record and write the other ("write skew") can both commit on PostgreSQL. Many writers to one row cost retries; a push that still conflicts after 10 attempts returns `unavailable`, and the client retries it. Pokes reach only event streams connected to the server that committed; other clients catch up on their fallback pull.
+
+D1 cannot hold a transaction open while a mutator reads, so run D1 writes through one `TandemServer`, including backend jobs. Direct SQL updates appear on the next pull, but the adapters do not notify connected clients about them. They also do not install row policies or pass authenticated user context to the database; enforce [permissions](permissions.md) in your app.
 
 Scans read current rows. Shared ID prefixes become SQL equality constraints; remaining bounds, sorting, limits, filters, and relation queries run in memory through Tandem's query engine. General SQL predicate and join pushdown is not supported.
 

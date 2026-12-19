@@ -7,14 +7,14 @@ import {
 import type mysql from "mysql2"
 import type pg from "pg"
 import {
-	TandemServerD1Storage,
-	TandemServerPostgresStorage,
-	TandemServerMysqlStorage,
+	TandemD1Storage,
+	TandemPostgresStorage,
+	TandemMysqlStorage,
 	type TandemD1Database,
 } from "../src/sql.js"
 import { expectTypeOf } from "vitest"
-import type { TandemBackendStorageApi } from "../src/index.js"
-import { TandemServerSqlStorage, type TandemSqlTable } from "../src/sql.js"
+import type { TandemStorageApi, TandemStorageTuple } from "../src/index.js"
+import { TandemSqlStorage, type TandemSqlTable } from "../src/sql.js"
 
 type Schema = {
 	users: { id: string; name: string }
@@ -36,13 +36,15 @@ const invalid: TandemSqlTable<Schema["entries"]> = {
 }
 void invalid
 
-const storage = new TandemServerSqlStorage<Schema>({
+const storage = new TandemSqlStorage<Schema>({
 	dialect: "sqlite",
 	tables: { users, entries },
 	query: async () => [],
 	commit: async () => {},
 })
-expectTypeOf(storage).toMatchTypeOf<TandemBackendStorageApi<Schema>>()
+expectTypeOf(storage).toMatchTypeOf<
+	TandemStorageApi<TandemStorageTuple<Schema>>
+>()
 
 const schema = defineSchema({
 	tasks: collection({ id: t.id(), text: t.string(), done: t.boolean() }),
@@ -51,19 +53,17 @@ type InferredSchema = SchemaFromCollections<typeof schema.collections>
 declare const d1: TandemD1Database
 declare const postgres: pg.Pool
 declare const mysqlPool: mysql.Pool
-const d1Storage = new TandemServerD1Storage({ schema, database: d1 })
-const postgresStorage = new TandemServerPostgresStorage({
+const d1Storage = new TandemD1Storage({ schema, database: d1 })
+const postgresStorage = new TandemPostgresStorage({
 	schema,
 	database: postgres,
 })
-const mysqlStorage = new TandemServerMysqlStorage({
+const mysqlStorage = new TandemMysqlStorage({
 	schema,
 	database: mysqlPool,
 })
-expectTypeOf(d1Storage).toEqualTypeOf<TandemServerD1Storage<InferredSchema>>()
+expectTypeOf(d1Storage).toEqualTypeOf<TandemD1Storage<InferredSchema>>()
 expectTypeOf(postgresStorage).toEqualTypeOf<
-	TandemServerPostgresStorage<InferredSchema>
+	TandemPostgresStorage<InferredSchema>
 >()
-expectTypeOf(mysqlStorage).toEqualTypeOf<
-	TandemServerMysqlStorage<InferredSchema>
->()
+expectTypeOf(mysqlStorage).toEqualTypeOf<TandemMysqlStorage<InferredSchema>>()

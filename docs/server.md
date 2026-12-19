@@ -9,14 +9,14 @@
 ```ts
 import {
 	TandemServer,
-	TandemServerJsonFileStorage,
+	TandemJsonFileStorage,
 } from "@tanishqkancharla/tandem-server"
 import { schema, type TodoSchema } from "./schema"
 
 const server = new TandemServer({
 	schema,
 	relations: {},
-	storage: new TandemServerJsonFileStorage<TodoSchema>({
+	storage: new TandemJsonFileStorage<TodoSchema>({
 		filePath: "./data/tandem.json",
 	}),
 })
@@ -115,43 +115,39 @@ const todos = await server.query({
 	collection: "todos",
 	where: { complete: false },
 })
-
-const { result, destroy } = await server.subscribe(
-	{ collection: "todos" },
-	(todos) => console.log(todos),
-	{ onError: (error) => console.error(error) },
-)
 ```
 
-Server transactions have async reads. `set` and `remove` are sync; `update` is async because it reads the current record. Commit them through the server so connected clients get poked. `server.commit` rejects if another commit changed a record the transaction read; start a new transaction to retry.
+The server has no `subscribe`: a subscription in one process would miss commits made through others. Server code that reacts to changes runs a headless `TandemClient`, as in the [agent chat guide](agent-chat.md).
+
+Server transactions run inside a callback passed to `server.transaction(fn)` and commit their staged writes when the callback resolves. Reads are async; `set` and `remove` are sync; `update` is async because it reads the current record. On storage that isolates concurrent writers (such as PostgreSQL or MySQL), a conflicting write rolls back and reruns the callback on fresh data, so keep external side effects outside the callback. Throwing rolls back staged writes and rethrows the error.
 
 ```ts
-const tx = server.transact()
-const existing = await tx.get("todos", "welcome")
-if (!existing) {
-	tx.set("todos", {
-		id: "welcome",
-		text: "Build something",
-		complete: false,
-		createdAt: Date.now(),
-	})
-}
-await server.commit(tx)
+await server.transaction(async (tx) => {
+	const existing = await tx.get("todos", "welcome")
+	if (!existing) {
+		tx.set("todos", {
+			id: "welcome",
+			text: "Build something",
+			complete: false,
+			createdAt: Date.now(),
+		})
+	}
+})
 ```
 
-A transaction also has `list`, `scan`, `update`, `remove`, `query`, and `cancel`, which returns a promise.
+A transaction also has `list`, `scan`, `update`, `remove`, and `query`.
 
 `update` accepts partial assignments and awaits the current record. Reads in the same transaction see those assignments; missing records and empty payloads are no-ops. Supplied nested objects and arrays replace their entire field. Use `set` for complete replacements; updates cannot change identity or delete fields.
 
 ```ts
-const tx = server.transact()
-await tx.update("todos", "welcome", { complete: true })
-await server.commit(tx)
+await server.transaction((tx) =>
+	tx.update("todos", "welcome", { complete: true }),
+)
 ```
 
 ### Append text
 
-Define a shared named mutator that reads the record and writes its extended value. The client runs it optimistically; the server runs the same code in its serialized mutation queue.
+Define a shared named mutator that reads the record and writes its extended value. The client runs it optimistically; the server runs the same code in a transaction, or in its serialized mutation queue when storage has no transactions.
 
 ```ts
 const appendReply = defineMutator(schema, {
@@ -163,7 +159,7 @@ const appendReply = defineMutator(schema, {
 })
 ```
 
-A missing record stays missing. A nullable string field can use `(message.note ?? "") + text`. The app's argument schema should reject malformed text. Concurrent named calls each read the latest committed value in the server queue. A raw transaction whose read went stale fails to commit instead, and you must retry it.
+A missing record stays missing. A nullable string field can use `(message.note ?? "") + text`. The app's argument schema should reject malformed text. Concurrent named calls and `server.transaction(fn)` callbacks each read the latest committed value: the server queue runs them in order, and SQL storage reruns a call whose transaction conflicted.
 
 Each commit pokes the record's viewers, and their pulls fetch the extended record. Pending client mutations replay their recorded set operations during rebase, so an optimistic append may briefly cover newer server text until its confirming pull. The server's named mutation result is authoritative.
 
@@ -183,25 +179,31 @@ const schema = defineSchema({
 	entries: collection<Entry>({ fields: ["id", "body"] }),
 })
 
-const tx = server.transact()
-const sessionEntries = await tx.scan("entries", { prefix: ["session-1"] })
+const sessionEntries = await server.transaction((tx) =>
+	tx.scan("entries", { prefix: ["session-1"] }),
+)
 ```
 
 Client transactions support the same `scan` call.
 
 ## Storage
 
-Storage adapters implement `TandemBackendStorageApi`:
+Storage adapters implement `TandemStorageApi`:
 
 ```ts
-interface TandemBackendStorageApi<Schema> {
-	scan(args?: ScanStorageArgs): Promise<TandemTuple<Schema>[]>
-	commit(writes: WriteOps<TandemTuple<Schema>>): Promise<void>
+interface TandemStorageApi<Tuple> {
+	scan(args?: ScanStorageArgs): Promise<Tuple[]>
+	commit(writes: WriteOps<Tuple>): Promise<void>
 	close(): Promise<void>
-	// Optional: report external writes. Returns a synchronous unsubscribe.
-	subscribe?(onChange: () => void): () => void
+	// Only for storage that isolates concurrent writers, so several servers can share it.
+	transaction?<T>(
+		fn: (tx: { scan; commit }) => Promise<T>,
+		options: { readOnly: boolean },
+	): Promise<T>
 }
 ```
+
+The server stores `TandemStorageTuple<Schema>`: application records and each client's last applied mutation.
 
 The [JSON file adapter](storage/json-file.md) reads stored tuples and writes the whole file on each commit. It suits development and examples.
 
@@ -211,6 +213,7 @@ Tandem does not create or migrate application tables. See [Schema changes and cl
 
 ## Limitations
 
-- Records and acknowledged mutation IDs persist when the storage adapter persists them. The JSON-file and SQL adapters store both. Cookies and client scan windows live in the server process and reset on restart.
-- Pokes come from the `TandemServer` instance that committed the write, or from storage `subscribe` notifications. Writes made by other processes or directly to the database do not poke clients unless storage reports them. Event streams connected to another process miss those pokes and rely on the client's fallback pull. A storage notification pokes every connected client. The server ignores notifications that arrive while it commits its own write, so an external write reported in that window pokes no one; clients see it on their next pull.
+- Records and acknowledged mutation IDs persist when the storage adapter persists them. The JSON-file and SQL adapters store both. Cookies and client scan windows live in the server process and reset on restart; a pull with a cookie this process did not issue, such as one served earlier by another server, gets every record.
+- Several servers can share a PostgreSQL or MySQL database; see [SQL limitations](sql.md#sql-limitations). Without `transaction`, every write must go through one server.
+- Pokes come from the `TandemServer` instance that committed the write. Writes made by other processes or directly to the database do not poke clients; clients see them on their next pull. Event streams connected to another process miss those pokes and rely on the client's fallback pull.
 - The server has no built-in identity or read permission system. Named mutations support `authorize` hooks, but raw operations bypass them. Authenticate and authorize `push`, `pull`, and `connect` in your transport, including the event stream route. Close all affected connections when access ends, so revoked clients stop receiving pokes. See [Permissions](permissions.md).

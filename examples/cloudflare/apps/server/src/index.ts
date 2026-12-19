@@ -4,7 +4,7 @@ import {
 	createTandemEventStreamResponse,
 	handleTandemRequest,
 } from "@tanishqkancharla/tandem-server"
-import { TandemServerD1Storage } from "@tanishqkancharla/tandem-server/sql"
+import { TandemD1Storage } from "@tanishqkancharla/tandem-server/sql"
 import { schema, type AppSchema } from "./schema.js"
 
 type Env = { DB: D1Database; SYNC: DurableObjectNamespace }
@@ -16,7 +16,7 @@ export class SyncObject {
 		this.server = new TandemServer({
 			schema,
 			relations: {},
-			storage: new TandemServerD1Storage({ schema, database: env.DB }),
+			storage: new TandemD1Storage({ schema, database: env.DB }),
 		})
 	}
 

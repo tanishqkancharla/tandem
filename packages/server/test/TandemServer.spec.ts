@@ -20,7 +20,7 @@ import type {
 } from "@tanishqkancharla/tandem-core"
 import { assert, expect, expectTypeOf, test, vi } from "vitest"
 import { TandemServer } from "../src/index.js"
-import { TestTandemServerStorage } from "./TandemServerStorage.fixture.js"
+import { TestTandemStorage } from "./TandemStorage.fixture.js"
 
 type User = {
 	id: string
@@ -81,48 +81,48 @@ const relations = defineRelations(schema, ({ one, many }) => ({
 type TestRelations = typeof relations
 
 function createServer() {
-	const storage = new TestTandemServerStorage<TestSchema>()
+	const storage = new TestTandemStorage<TestSchema>()
 	const server = new TandemServer({ schema, relations, storage })
 	return { server, storage }
 }
 
 async function seed(server: TandemServer<TestSchema, TestRelations>) {
-	const tx = server.transact()
-	tx.set("users", { id: "user-1", name: "Ada" })
-	tx.set("threads", {
-		id: "thread-1",
-		ownerId: "user-1",
-		title: "Alpha",
-		status: "open",
-		createdAt: 1,
+	await server.transaction((tx) => {
+		tx.set("users", { id: "user-1", name: "Ada" })
+		tx.set("threads", {
+			id: "thread-1",
+			ownerId: "user-1",
+			title: "Alpha",
+			status: "open",
+			createdAt: 1,
+		})
+		tx.set("threads", {
+			id: "thread-2",
+			ownerId: "user-1",
+			title: "Zulu",
+			status: "closed",
+			createdAt: 2,
+		})
+		tx.set("threads", {
+			id: "thread-3",
+			ownerId: "user-1",
+			title: "Bravo",
+			status: "open",
+			createdAt: 3,
+		})
+		tx.set("messages", {
+			id: "message-1",
+			threadId: "thread-1",
+			body: "First",
+			createdAt: 1,
+		})
+		tx.set("messages", {
+			id: "message-2",
+			threadId: "thread-1",
+			body: "Latest",
+			createdAt: 2,
+		})
 	})
-	tx.set("threads", {
-		id: "thread-2",
-		ownerId: "user-1",
-		title: "Zulu",
-		status: "closed",
-		createdAt: 2,
-	})
-	tx.set("threads", {
-		id: "thread-3",
-		ownerId: "user-1",
-		title: "Bravo",
-		status: "open",
-		createdAt: 3,
-	})
-	tx.set("messages", {
-		id: "message-1",
-		threadId: "thread-1",
-		body: "First",
-		createdAt: 1,
-	})
-	tx.set("messages", {
-		id: "message-2",
-		threadId: "thread-1",
-		body: "Latest",
-		createdAt: 2,
-	})
-	await server.commit(tx)
 }
 
 function patchSetKeys(patch: Patch<TestSchema>) {
@@ -194,10 +194,10 @@ test("lost subscription responses and server restarts reset an unknown view", as
 
 test("pull reads external writes with the same cookie and recovers a lost removal response", async () => {
 	const { server, storage } = createServer()
-	const seedTx = server.transact()
-	seedTx.set("users", { id: "user-1", name: "Ada" })
-	seedTx.set("users", { id: "user-2", name: "Grace" })
-	await server.commit(seedTx)
+	await server.transaction((seedTx) => {
+		seedTx.set("users", { id: "user-1", name: "Ada" })
+		seedTx.set("users", { id: "user-2", name: "Grace" })
+	})
 	const clientId = tag<ClientId>("external-writes-client")
 	const scanWindow: ScanWindow<TestSchema> = [{ collection: "users" }]
 	const initial = await server.pull({ clientId, scanWindow })
@@ -247,66 +247,55 @@ test("pull reads external writes with the same cookie and recovers a lost remova
 
 test("transactions provide typed CRUD and read their staged writes", async () => {
 	const { server, storage } = createServer()
-	const tx = server.transact()
 
-	tx.set("threads", {
-		id: "thread-1",
-		ownerId: "user-1",
-		title: "Draft",
-		status: "open",
-		createdAt: 1,
+	const saved = await server.transaction(async (tx) => {
+		tx.set("threads", {
+			id: "thread-1",
+			ownerId: "user-1",
+			title: "Draft",
+			status: "open",
+			createdAt: 1,
+		})
+		expect(await tx.get("threads", "thread-1")).toEqual({
+			id: "thread-1",
+			ownerId: "user-1",
+			title: "Draft",
+			status: "open",
+			createdAt: 1,
+		})
+		expect(await tx.list("threads")).toHaveLength(1)
+
+		// Invalid arguments cannot change identity or stage a partial assignment.
+		for (const payload of [
+			null,
+			[],
+			{ id: "thread-2", title: "Do not apply" },
+			() => ({ title: "Legacy" }),
+		]) {
+			await expect(
+				tx.update("threads", "thread-1", payload as never),
+			).rejects.toThrow()
+		}
+
+		// Copy assignments before awaiting a read, and preserve earlier staged fields.
+		const assignments = { title: "Published" }
+		const updating = tx.update("threads", "thread-1", assignments)
+		assignments.title = "Do not apply"
+		await updating
+		await tx.update("threads", "thread-1", { status: "closed" })
+		await tx.update("threads", "thread-1", {})
+		await tx.update("threads", "missing", { title: "Do not create" })
+		return tx.get("threads", "thread-1")
 	})
-	expect(await tx.get("threads", "thread-1")).toEqual({
-		id: "thread-1",
-		ownerId: "user-1",
-		title: "Draft",
-		status: "open",
-		createdAt: 1,
-	})
-	expect(await tx.list("threads")).toHaveLength(1)
 
-	// Invalid arguments cannot change identity or stage a partial assignment.
-	for (const payload of [
-		null,
-		[],
-		{ id: "thread-2", title: "Do not apply" },
-		() => ({ title: "Legacy" }),
-	]) {
-		await expect(
-			tx.update("threads", "thread-1", payload as never),
-		).rejects.toThrow()
-	}
-
-	// Copy assignments before awaiting a read, and preserve earlier staged fields.
-	const assignments = { title: "Published" }
-	const updating = tx.update("threads", "thread-1", assignments)
-	assignments.title = "Do not apply"
-	await updating
-	await tx.update("threads", "thread-1", { status: "closed" })
-	await tx.update("threads", "thread-1", {})
-	await tx.update("threads", "missing", { title: "Do not create" })
-	expect(await tx.get("threads", "thread-1")).toEqual({
+	expect(saved).toEqual({
 		id: "thread-1",
 		ownerId: "user-1",
 		title: "Published",
 		status: "closed",
 		createdAt: 1,
 	})
-	await server.commit(tx)
-
-	const verify = server.transact()
-	expect(await verify.list("threads")).toEqual([
-		{
-			id: "thread-1",
-			ownerId: "user-1",
-			title: "Published",
-			status: "closed",
-			createdAt: 1,
-		},
-	])
-	verify.remove("threads", "thread-1")
-	expect(await verify.get("threads", "thread-1")).toBeUndefined()
-	await verify.cancel()
+	expect(await server.query({ collection: "threads" })).toEqual([saved])
 
 	await server.close()
 	expect(storage.closed).toBe(true)
@@ -314,127 +303,77 @@ test("transactions provide typed CRUD and read their staged writes", async () =>
 
 test("compound IDs support exact reads and ordered prefix scans", async () => {
 	const { server } = createServer()
-	const tx = server.transact()
 
-	tx.set("entries", { id: ["session-2", 1], body: "Other session" })
-	tx.set("entries", { id: ["session-1", 2], body: "Second" })
-	tx.set("entries", { id: ["session-1", 1], body: "First" })
+	await server.transaction(async (tx) => {
+		tx.set("entries", { id: ["session-2", 1], body: "Other session" })
+		tx.set("entries", { id: ["session-1", 2], body: "Second" })
+		tx.set("entries", { id: ["session-1", 1], body: "First" })
 
-	expect(await tx.get("entries", ["session-1", 2])).toEqual({
-		id: ["session-1", 2],
-		body: "Second",
+		expect(await tx.get("entries", ["session-1", 2])).toEqual({
+			id: ["session-1", 2],
+			body: "Second",
+		})
+		expect(await tx.scan("entries", { prefix: ["session-1"] })).toEqual([
+			{ id: ["session-1", 1], body: "First" },
+			{ id: ["session-1", 2], body: "Second" },
+		])
+		expect(
+			await tx.scan("entries", {
+				prefix: ["session-1"],
+				reverse: true,
+				limit: 1,
+			}),
+		).toEqual([{ id: ["session-1", 2], body: "Second" }])
+
+		await tx.update("entries", ["session-1", 1], { body: "Updated" })
+		tx.remove("entries", ["session-1", 2])
 	})
-	expect(await tx.scan("entries", { prefix: ["session-1"] })).toEqual([
-		{ id: ["session-1", 1], body: "First" },
-		{ id: ["session-1", 2], body: "Second" },
-	])
-	expect(
-		await tx.scan("entries", {
-			prefix: ["session-1"],
-			reverse: true,
-			limit: 1,
-		}),
-	).toEqual([{ id: ["session-1", 2], body: "Second" }])
 
-	await tx.update("entries", ["session-1", 1], { body: "Updated" })
-	tx.remove("entries", ["session-1", 2])
-	await server.commit(tx)
-
-	const verifyTx = server.transact()
-	expect(await verifyTx.scan("entries", { prefix: ["session-1"] })).toEqual([
-		{ id: ["session-1", 1], body: "Updated" },
-	])
-	await verifyTx.cancel()
-})
-
-test("compound prefix scans participate in read/write conflicts", async () => {
-	const { server } = createServer()
-	const readerTx = server.transact()
-	expect(await readerTx.scan("entries", { prefix: ["session-1"] })).toEqual([])
-
-	const writerTx = server.transact()
-	writerTx.set("entries", { id: ["session-1", 1], body: "Concurrent" })
-	await server.commit(writerTx)
-
-	readerTx.set("users", { id: "user-1", name: "Ada" })
-	await expect(server.commit(readerTx)).rejects.toThrow(
-		"Tandem server commit failed",
+	const remaining = await server.transaction((verifyTx) =>
+		verifyTx.scan("entries", { prefix: ["session-1"] }),
 	)
+	expect(remaining).toEqual([{ id: ["session-1", 1], body: "Updated" }])
 })
 
-test("compound record writes invalidate query subscriptions", async () => {
+test("transaction queries include staged records and roll back on throw", async () => {
 	const { server } = createServer()
-	const results: Entry[][] = []
-	const subscription = await server.subscribe(
-		{ collection: "entries" },
-		(result) => results.push(result),
-	)
+	const abort = new Error("abort draft")
 
-	const tx = server.transact()
-	tx.set("entries", { id: ["session-1", 1], body: "First" })
-	await server.commit(tx)
+	const failed = server.transaction(async (tx) => {
+		tx.set("users", { id: "user-1", name: "Ada" })
+		tx.set("threads", {
+			id: "thread-1",
+			ownerId: "user-1",
+			title: "Draft",
+			status: "open",
+			createdAt: 1,
+		})
 
-	expect(results.at(-1)).toEqual([{ id: ["session-1", 1], body: "First" }])
-	subscription.destroy()
-})
-
-test("transaction queries include staged records and relations", async () => {
-	const { server } = createServer()
-	const tx = server.transact()
-
-	tx.set("users", { id: "user-1", name: "Ada" })
-	tx.set("threads", {
-		id: "thread-1",
-		ownerId: "user-1",
-		title: "Draft",
-		status: "open",
-		createdAt: 1,
+		const result = await tx.query({
+			collection: "threads",
+			select: { title: true },
+			with: { owner: { select: { name: true } } },
+		})
+		expect(result).toEqual([{ title: "Draft", owner: { name: "Ada" } }])
+		throw abort
 	})
 
-	const result = await tx.query({
-		collection: "threads",
-		select: { title: true },
-		with: { owner: { select: { name: true } } },
-	})
-	expect(result).toEqual([{ title: "Draft", owner: { name: "Ada" } }])
+	await expect(failed).rejects.toBe(abort)
 	expect(await server.query({ collection: "threads" })).toEqual([])
-	await tx.cancel()
 	await server.close()
 })
 
-test("commit rejects on storage and concurrent read/write conflicts", async () => {
+test("transaction rejects with cause when storage commit fails", async () => {
 	const { server, storage } = createServer()
 	await seed(server)
-
-	const reader = server.transact()
-	await reader.get("threads", "thread-1")
-
-	const writer = server.transact()
-	writer.set("threads", {
-		id: "thread-1",
-		ownerId: "user-1",
-		title: "Writer",
-		status: "open",
-		createdAt: 1,
-	})
-	await server.commit(writer)
-
-	reader.set("threads", {
-		id: "thread-1",
-		ownerId: "user-1",
-		title: "Reader",
-		status: "open",
-		createdAt: 1,
-	})
-	await expect(server.commit(reader)).rejects.toThrow(
-		"Tandem server commit failed",
-	)
-
-	const failing = server.transact()
-	failing.set("users", { id: "user-2", name: "Grace" })
 	const storageCause = new Error("storage unavailable")
 	storage.failNextCommit(storageCause)
-	await expect(server.commit(failing)).rejects.toMatchObject({
+
+	const failing = server.transaction((tx) => {
+		tx.set("users", { id: "user-2", name: "Grace" })
+	})
+
+	await expect(failing).rejects.toMatchObject({
 		cause: storageCause,
 	})
 })
@@ -491,92 +430,6 @@ test("query supports scalar options and nested relations", async () => {
 		with: { owner: { select: { name: true } } },
 	})
 	expect(withOwner).toEqual([{ id: "thread-1", owner: { name: "Ada" } }])
-})
-
-test("subscriptions recompute for root and included records until destroyed", async () => {
-	const { server } = createServer()
-	await seed(server)
-	const results: unknown[] = []
-	const subscription = await server.subscribe(
-		{
-			collection: "threads",
-			where: { id: "thread-1" },
-			select: { title: true },
-			with: { messages: { select: { body: true } } },
-		},
-		(result) => results.push(result),
-	)
-
-	expect(subscription.result).toEqual([
-		{
-			title: "Alpha",
-			messages: [{ body: "First" }, { body: "Latest" }],
-		},
-	])
-
-	const rootUpdate = server.transact()
-	await rootUpdate.update("threads", "thread-1", { title: "Updated" })
-	await server.commit(rootUpdate)
-	expect(results.at(-1)).toMatchObject([{ title: "Updated" }])
-
-	const includedUpdate = server.transact()
-	await includedUpdate.update("messages", "message-1", { body: "Edited" })
-	await server.commit(includedUpdate)
-	expect(results.at(-1)).toMatchObject([
-		{ messages: [{ body: "Edited" }, { body: "Latest" }] },
-	])
-
-	const resultCount = results.length
-	subscription.destroy()
-	const afterDestroy = server.transact()
-	await afterDestroy.update("threads", "thread-1", { title: "Ignored" })
-	await server.commit(afterDestroy)
-	expect(results).toHaveLength(resultCount)
-})
-
-test("subscriptions reject initial reads and report recomputation failures", async () => {
-	const { server, storage } = createServer()
-	await seed(server)
-	storage.failNextScan(new Error("initial read failed"))
-	const initialCallbacks: unknown[] = []
-	await expect(
-		server.subscribe({ collection: "threads" }, (result) =>
-			initialCallbacks.push(result),
-		),
-	).rejects.toThrow("Tandem server subscribe failed")
-
-	const callbacks: unknown[] = []
-	const errors: Error[] = []
-	const subscription = await server.subscribe(
-		{ collection: "threads" },
-		(result) => callbacks.push(result),
-		{ onError: (error) => errors.push(error) },
-	)
-	const gate = storage.pauseNextCommit()
-	const update = server.transact()
-	update.set("threads", {
-		id: "thread-1",
-		ownerId: "user-1",
-		title: "Triggers recompute",
-		status: "open",
-		createdAt: 1,
-	})
-	const committed = server.commit(update)
-	await gate.entered
-	storage.failNextScan(new Error("recompute failed"))
-	gate.release()
-	await committed
-	expect(errors.at(-1)).toBeInstanceOf(Error)
-
-	const callbackCount = callbacks.length
-	await server.close()
-	expect(storage.closed).toBe(true)
-	const afterClose = server.transact()
-	afterClose.set("users", { id: "user-2", name: "Grace" })
-	await server.commit(afterClose)
-	subscription.destroy()
-	expect(callbacks).toHaveLength(callbackCount)
-	expect(initialCallbacks).toEqual([])
 })
 
 test("remote pushes preserve operation order and acknowledge the last mutation on every pull", async () => {
@@ -890,7 +743,7 @@ test("wire mutation decoding restores runtime fields and identities before serve
 	const server = new TandemServer({
 		schema: eventSchema,
 		relations: {},
-		storage: new TestTandemServerStorage<{ events: Event }>(),
+		storage: new TestTandemStorage<{ events: Event }>(),
 	})
 	const initial = {
 		id: 42,
@@ -956,9 +809,9 @@ test("concurrent duplicate pushes are skipped and pulls wait for committed effec
 	await gate.entered
 	const duplicate = server.push({ clientId, mutations })
 	const pull = server.pull({ clientId, scanWindow })
-	const edit = server.transact()
-	edit.set("users", { id: "user-1", name: "Grace" })
-	const commit = server.commit(edit)
+	const commit = server.transaction((edit) => {
+		edit.set("users", { id: "user-1", name: "Grace" })
+	})
 	gate.release()
 	await Promise.all([first, duplicate, commit])
 
@@ -1020,9 +873,9 @@ test("retrying a partially committed batch skips its prefix and processes its su
 		},
 	})
 
-	const edit = server.transact()
-	edit.set("users", { id: "user-1", name: "Newer edit" })
-	await server.commit(edit)
+	await server.transaction((edit) => {
+		edit.set("users", { id: "user-1", name: "Newer edit" })
+	})
 	await server.push({ clientId, mutations })
 	expect(await server.pull({ clientId, scanWindow })).toMatchObject({
 		lastMutationId: 2,
@@ -1154,14 +1007,14 @@ test("push acknowledgement is visible to the pull started by its poke", async ()
 test("pull diffs filtered, paginated, and nested client views", async () => {
 	const { server } = createServer()
 	await seed(server)
-	const messageTx = server.transact()
-	messageTx.set("messages", {
-		id: "thread-3",
-		threadId: "thread-3",
-		body: "Top thread message",
-		createdAt: 3,
+	await server.transaction((messageTx) => {
+		messageTx.set("messages", {
+			id: "thread-3",
+			threadId: "thread-3",
+			body: "Top thread message",
+			createdAt: 3,
+		})
 	})
-	await server.commit(messageTx)
 
 	const clientId = tag<ClientId>("view-client")
 	const nestedPage: ScanWindow<TestSchema> = [
@@ -1204,9 +1057,9 @@ test("pull diffs filtered, paginated, and nested client views", async () => {
 
 	// A filtered row leaving the page removes it and promotes the next row.
 	// The owner the client already has is unchanged, so it stays out.
-	const closeTopTx = server.transact()
-	await closeTopTx.update("threads", "thread-3", { status: "closed" })
-	await server.commit(closeTopTx)
+	await server.transaction((closeTopTx) =>
+		closeTopTx.update("threads", "thread-3", { status: "closed" }),
+	)
 	const promoted = await server.pull({
 		clientId,
 		cookie: initial.cookie,
@@ -1223,12 +1076,12 @@ test("pull diffs filtered, paginated, and nested client views", async () => {
 	])
 
 	// A row entering above the page displaces the previous page member.
-	const openNewestTx = server.transact()
-	await openNewestTx.update("threads", "thread-2", {
-		status: "open",
-		createdAt: 4,
-	})
-	await server.commit(openNewestTx)
+	await server.transaction((openNewestTx) =>
+		openNewestTx.update("threads", "thread-2", {
+			status: "open",
+			createdAt: 4,
+		}),
+	)
 	const displaced = await server.pull({
 		clientId,
 		cookie: promoted.cookie,
@@ -1317,77 +1170,6 @@ test("pull returns unavailable on a storage failure and a later pull recovers", 
 	await server.close()
 })
 
-test("storage notifications preserve deletion history and release their listener on close", async () => {
-	const storage = new TestTandemServerStorage<TestSchema>()
-	const listeners = new Set<() => void>()
-	const server = new TandemServer({
-		schema,
-		relations,
-		storage: {
-			scan: (args) => storage.scan(args),
-			commit: (writes) => storage.commit(writes),
-			close: () => storage.close(),
-			subscribe: (onChange) => {
-				listeners.add(onChange)
-				return () => {
-					// A notification already queued by the backend may arrive during teardown.
-					onChange()
-					listeners.delete(onChange)
-				}
-			},
-		},
-	})
-	const clientId = tag<ClientId>("storage-notifications-client")
-	let pokes = 0
-	await server.connect({
-		clientId,
-		poke: () => {
-			pokes += 1
-			return Promise.resolve()
-		},
-	})
-	await server.connect({
-		clientId: tag<ClientId>("second-storage-notifications-client"),
-		poke: () => Promise.resolve(),
-	})
-	expect(listeners.size).toBe(1)
-	const onChange = [...listeners][0]!
-	await storage.commit({
-		set: [
-			{
-				key: ["record", "users", "user-1"],
-				value: { id: "user-1", name: "Ada" },
-			},
-		],
-	})
-	const scanWindow: ScanWindow<TestSchema> = [{ collection: "users" }]
-	const initial = await server.pull({ clientId, scanWindow })
-	assert(!("error" in initial))
-
-	// Duplicate notifications request pulls without discarding the prior keys or cookie.
-	await storage.commit({ remove: [["record", "users", "user-1"]] })
-	onChange()
-	onChange()
-	expect(pokes).toBe(2)
-	const changed = await server.pull({
-		clientId,
-		scanWindow,
-		cookie: initial.cookie,
-	})
-	assert(!("error" in changed))
-	expect(changed.patch).toEqual({
-		set: [],
-		remove: [{ collection: "users", id: "user-1" }],
-	})
-
-	// Close detaches the backend listener and ignores notifications once teardown starts.
-	await server.close()
-	expect(listeners.size).toBe(0)
-	expect(storage.closed).toBe(true)
-	onChange()
-	expect(pokes).toBe(2)
-})
-
 test("application commits poke connected clients until they disconnect or close", async () => {
 	const { server, storage } = createServer()
 	const firstPoke = vi.fn()
@@ -1405,32 +1187,32 @@ test("application commits poke connected clients until they disconnect or close"
 
 	// Empty pushes and application transactions do not advance or poke.
 	await server.push({ clientId: firstClientId, mutations: [] })
-	await server.commit(server.transact())
+	await server.transaction(() => {})
 	expect(firstPoke).not.toHaveBeenCalled()
 	expect(secondPoke).not.toHaveBeenCalled()
 
 	// A commit pokes every connection that has not pulled a view yet.
-	const firstTx = server.transact()
-	firstTx.set("users", { id: "user-1", name: "Ada" })
-	await server.commit(firstTx)
+	await server.transaction((firstTx) => {
+		firstTx.set("users", { id: "user-1", name: "Ada" })
+	})
 	expect(firstPoke).toHaveBeenCalledTimes(1)
 	expect(secondPoke).toHaveBeenCalledTimes(1)
 
 	// Disconnect is idempotent and only detaches that client's callback.
 	await disconnectFirst()
 	await disconnectFirst()
-	const secondTx = server.transact()
-	secondTx.set("users", { id: "user-2", name: "Grace" })
-	await server.commit(secondTx)
+	await server.transaction((secondTx) => {
+		secondTx.set("users", { id: "user-2", name: "Grace" })
+	})
 	expect(firstPoke).toHaveBeenCalledTimes(1)
 	expect(secondPoke).toHaveBeenCalledTimes(2)
 
 	// Close clears remaining sync registrations before closing storage.
 	await server.close()
 	expect(storage.closed).toBe(true)
-	const afterCloseTx = server.transact()
-	afterCloseTx.set("users", { id: "user-3", name: "Katherine" })
-	await server.commit(afterCloseTx)
+	await server.transaction((afterCloseTx) => {
+		afterCloseTx.set("users", { id: "user-3", name: "Katherine" })
+	})
 	expect(secondPoke).toHaveBeenCalledTimes(2)
 	await disconnectSecond()
 })
@@ -1446,9 +1228,9 @@ test("overlapping connections for one client disconnect independently", async ()
 
 	// Closing the stale stream keeps the replacement live.
 	await disconnectStale()
-	const tx = server.transact()
-	tx.set("users", { id: "user-1", name: "Ada" })
-	await server.commit(tx)
+	await server.transaction((tx) => {
+		tx.set("users", { id: "user-1", name: "Ada" })
+	})
 	expect(stalePoke).not.toHaveBeenCalled()
 	expect(replacementPoke).toHaveBeenCalledTimes(1)
 })

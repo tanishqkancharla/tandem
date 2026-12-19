@@ -9,7 +9,7 @@ import type {
 	ScanWindow,
 } from "@tanishqkancharla/tandem-core"
 import { assert, expect, test as baseTest } from "vitest"
-import { TandemServer, TandemServerJsonFileStorage } from "../src/index.js"
+import { TandemServer, TandemJsonFileStorage } from "../src/index.js"
 
 type Todo = {
 	id: string
@@ -36,7 +36,7 @@ const test = baseTest.extend<{ filePath: string }>({
 })
 
 function createServer(filePath: string) {
-	const storage = new TandemServerJsonFileStorage<TodoSchema>({ filePath })
+	const storage = new TandemJsonFileStorage<TodoSchema>({ filePath })
 	return new TandemServer({ schema, relations: {}, storage })
 }
 
@@ -44,13 +44,13 @@ test("persists TandemServer transactions across storage instances", async ({
 	filePath,
 }) => {
 	const firstServer = createServer(filePath)
-	const create = firstServer.transact()
-	create.set("todos", {
-		id: "todo-1",
-		title: "Ship TandemServer",
-		completed: false,
+	await firstServer.transaction((create) => {
+		create.set("todos", {
+			id: "todo-1",
+			title: "Ship TandemServer",
+			completed: false,
+		})
 	})
-	await firstServer.commit(create)
 	await firstServer.close()
 
 	const secondServer = createServer(filePath)
@@ -62,9 +62,9 @@ test("persists TandemServer transactions across storage instances", async ({
 		},
 	])
 
-	const complete = secondServer.transact()
-	await complete.update("todos", "todo-1", { completed: true })
-	await secondServer.commit(complete)
+	await secondServer.transaction((complete) =>
+		complete.update("todos", "todo-1", { completed: true }),
+	)
 	await secondServer.close()
 
 	const thirdServer = createServer(filePath)
@@ -145,8 +145,8 @@ test("reopened servers acknowledge retries without overwriting another client's 
 test("reads external changes and preserves later changes when committing", async ({
 	filePath,
 }) => {
-	const storage = new TandemServerJsonFileStorage<TodoSchema>({ filePath })
-	const external = new TandemServerJsonFileStorage<TodoSchema>({ filePath })
+	const storage = new TandemJsonFileStorage<TodoSchema>({ filePath })
+	const external = new TandemJsonFileStorage<TodoSchema>({ filePath })
 	const original = { id: "a", title: "Original", completed: false }
 	const removed = { id: "b", title: "Remove externally", completed: false }
 	const outsideBounds = { id: "z", title: "Outside scan", completed: false }
@@ -192,7 +192,7 @@ test("reads external changes and preserves later changes when committing", async
 		set: [{ key: ["record", "todos", local.id], value: local }],
 		remove: [["record", "todos", outsideBounds.id]],
 	})
-	const reopened = new TandemServerJsonFileStorage<TodoSchema>({ filePath })
+	const reopened = new TandemJsonFileStorage<TodoSchema>({ filePath })
 	expect(await reopened.scan()).toEqual([
 		{ key: ["record", "todos", "a"], value: latest },
 		{ key: ["record", "todos", "d"], value: later },
@@ -209,7 +209,7 @@ test("rejects malformed storage files at the adapter boundary", async ({
 	// Invalid contents reject at the public adapter boundary.
 	await fs.mkdir(path.dirname(filePath), { recursive: true })
 	await fs.writeFile(filePath, "not json")
-	const storage = new TandemServerJsonFileStorage<TodoSchema>({ filePath })
+	const storage = new TandemJsonFileStorage<TodoSchema>({ filePath })
 
 	await expect(storage.scan()).rejects.toThrow(
 		`Tandem server JSON storage failed to parse ${filePath}`,

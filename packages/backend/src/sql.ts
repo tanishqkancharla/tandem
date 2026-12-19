@@ -1,19 +1,20 @@
 // Separate from the Node entry so Workers do not load JSON file storage.
 export {
-	TandemServerD1Storage,
+	TandemD1Storage,
 	type TandemD1Database,
 	type TandemD1Statement,
-} from "./storage/TandemServerD1Storage.js"
-export { TandemServerPostgresStorage } from "./storage/TandemServerPostgresStorage.js"
-export { TandemServerMysqlStorage } from "./storage/TandemServerMysqlStorage.js"
+} from "./storage/TandemD1Storage.js"
+export { TandemPostgresStorage } from "./storage/TandemPostgresStorage.js"
+export { TandemMysqlStorage } from "./storage/TandemMysqlStorage.js"
 export {
-	TandemServerSqlStorage,
-	type TandemServerSqlStorageArgs,
+	TandemSqlStorage,
+	type TandemSqlStorageArgs,
 	type TandemSqlDialect,
+	type TandemSqlExecution,
 	type TandemSqlRow,
 	type TandemSqlStatement,
 	type TandemSqlTable,
-} from "./storage/TandemServerSqlStorage.js"
+} from "./storage/TandemSqlStorage.js"
 export {
 	tandemMigrations,
 	type TandemSqlMigration,

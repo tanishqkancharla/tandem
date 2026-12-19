@@ -1,9 +1,12 @@
 import { PGlite } from "@electric-sql/pglite"
-import type { TandemBackendStorageApi } from "@tanishqkancharla/tandem-server"
+import type {
+	TandemStorageApi,
+	TandemStorageTuple,
+} from "@tanishqkancharla/tandem-server"
 import {
 	tandemMigrations,
-	TandemServerSqlStorage,
-	type TandemServerSqlStorageArgs,
+	TandemSqlStorage,
+	type TandemSqlStorageArgs,
 	type TandemSqlRow,
 } from "@tanishqkancharla/tandem-server/sql"
 import { expect, test } from "vitest"
@@ -44,30 +47,36 @@ const tables = {
 			role: row.role as string,
 		}),
 	},
-} satisfies NonNullable<TandemServerSqlStorageArgs<DstSchema>["tables"]>
+} satisfies NonNullable<TandemSqlStorageArgs<DstSchema>["tables"]>
 
 /**
  * Opens fresh SQL storage over the same database after every few commits, as
  * a server restart would. Commit counts keep the restarts in the same places
  * when a trace replays.
  */
-class RestartingSqlStorage implements TandemBackendStorageApi<DstSchema> {
+class RestartingSqlStorage implements TandemStorageApi<
+	TandemStorageTuple<DstSchema>
+> {
 	restarts = 0
 	private commits = 0
-	private current: TandemServerSqlStorage<DstSchema>
-	private readonly open: () => TandemServerSqlStorage<DstSchema>
+	private current: TandemSqlStorage<DstSchema>
+	private readonly open: () => TandemSqlStorage<DstSchema>
 
-	constructor(open: () => TandemServerSqlStorage<DstSchema>) {
+	constructor(open: () => TandemSqlStorage<DstSchema>) {
 		this.open = open
 		this.current = open()
 	}
 
-	scan(...args: Parameters<TandemBackendStorageApi<DstSchema>["scan"]>) {
+	scan(
+		...args: Parameters<TandemStorageApi<TandemStorageTuple<DstSchema>>["scan"]>
+	) {
 		return this.current.scan(...args)
 	}
 
 	async commit(
-		...args: Parameters<TandemBackendStorageApi<DstSchema>["commit"]>
+		...args: Parameters<
+			TandemStorageApi<TandemStorageTuple<DstSchema>>["commit"]
+		>
 	) {
 		await this.current.commit(...args)
 		if (++this.commits % 5 !== 0) return
@@ -96,7 +105,7 @@ test.each([3, 7, 19, 42, 81])(
 		const storage = () =>
 			new RestartingSqlStorage(
 				() =>
-					new TandemServerSqlStorage<DstSchema>({
+					new TandemSqlStorage<DstSchema>({
 						dialect: "postgres",
 						schema: dstSchemaDefinition,
 						tables,

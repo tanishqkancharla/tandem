@@ -16,7 +16,7 @@ import {
 import * as errore from "errore"
 import type { AsyncTupleRootTransactionApi } from "tuple-database"
 import { TandemBackendError } from "./TandemBackendError.js"
-import type { TandemTuple } from "./storage/TandemBackendStorage.js"
+import type { TandemStorageTuple } from "./storage/TandemStorageTuple.js"
 
 type CollectionTupleKey<
 	Schema extends AnySchema,
@@ -47,7 +47,7 @@ function getCollectionTransaction<
 	Schema extends AnySchema,
 	Collection extends CollectionName<Schema>,
 >(
-	transaction: AsyncTupleRootTransactionApi<TandemTuple<Schema>>,
+	transaction: AsyncTupleRootTransactionApi<TandemStorageTuple<Schema>>,
 	collection: Collection,
 ): CollectionTransactionApi<Schema, Collection> {
 	// tuple-database's key filtering cannot reduce a mapped tuple union while
@@ -76,7 +76,7 @@ export class TandemBackendTransaction<
 > {
 	constructor(
 		private readonly tupleDbTx: AsyncTupleRootTransactionApi<
-			TandemTuple<Schema>
+			TandemStorageTuple<Schema>
 		>,
 		private readonly relations: Relations,
 	) {}
@@ -200,35 +200,5 @@ export class TandemBackendTransaction<
 
 		if (result instanceof Error) throw result
 		return this
-	}
-
-	async cancel(): Promise<void> {
-		const result = await this.tupleDbTx
-			.cancel()
-			.catch((cause) => new TandemBackendError({ operation: "cancel", cause }))
-		if (result instanceof Error) throw result
-	}
-
-	/**
-	 * @internal
-	 * Staged record writes. Set values are full records, including merged updates.
-	 */
-	recordWrites() {
-		const { set, remove } = this.tupleDbTx.writes
-		return {
-			set: set.filter(({ key }) => key[0] === "record"),
-			remove: remove.filter((key) => key[0] === "record"),
-		}
-	}
-
-	/**
-	 * @internal
-	 */
-	async commit(): Promise<boolean> {
-		const hasWrites =
-			this.tupleDbTx.writes.set.length > 0 ||
-			this.tupleDbTx.writes.remove.length > 0
-		await this.tupleDbTx.commit()
-		return hasWrites
 	}
 }

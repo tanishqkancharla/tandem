@@ -363,11 +363,11 @@ describe("TandemClient tabs", () => {
 				.toEqual([todo("accepted")])
 
 			// Reapplying the accepted set after takeover would erase this independent correction.
-			const correctionTx = server.transact()
-			await correctionTx.update("todos", "accepted", {
-				text: "server correction",
-			})
-			await server.commit(correctionTx)
+			await server.transaction((correctionTx) =>
+				correctionTx.update("todos", "accepted", {
+					text: "server correction",
+				}),
+			)
 			tabs.remote.responseBarrier = undefined
 			first.crash()
 			await committed
@@ -990,10 +990,10 @@ describe("TandemClient tabs", () => {
 			const open = { collection: "todos", where: { done: false } } as const
 			const firstPage = first.client.subscribe(open)
 			const secondPage = second.client.subscribe(open)
-			const seedTx = server.transact()
-			seedTx.set("todos", todo("open-1"))
-			seedTx.set("todos", todo("done-1", { done: true }))
-			await server.commit(seedTx)
+			await server.transaction((seedTx) => {
+				seedTx.set("todos", todo("open-1"))
+				seedTx.set("todos", todo("done-1", { done: true }))
+			})
 			await expect
 				.poll(() => second.client.query({ collection: "todos" }))
 				.toEqual([todo("open-1")])
@@ -1393,9 +1393,9 @@ describe("TandemClient tabs", () => {
 					.toEqual([todo("pushed")])
 
 				// A remote change reaches the tab.
-				const serverTx = server.transact()
-				serverTx.set("todos", todo("pulled"))
-				await server.commit(serverTx)
+				await server.transaction((serverTx) => {
+					serverTx.set("todos", todo("pulled"))
+				})
 				await expect
 					.poll(() => first.client.query({ collection: "todos" }))
 					.toEqual([todo("pulled"), todo("pushed")])

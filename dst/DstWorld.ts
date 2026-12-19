@@ -31,8 +31,8 @@ import {
 import {
 	TandemServer,
 	type ServerMutatorHooks,
-	type TandemBackendStorageApi,
-	type TandemTuple,
+	type TandemStorageApi,
+	type TandemStorageTuple,
 } from "@tanishqkancharla/tandem-server"
 import {
 	InMemoryTupleStorage,
@@ -154,23 +154,27 @@ export const dstCollections = [
 
 export type DstInventory = { [C in keyof DstSchema]: DstSchema[C][] }
 
-class DstServerStorage implements TandemBackendStorageApi<DstSchema> {
+class DstServerStorage implements TandemStorageApi<
+	TandemStorageTuple<DstSchema>
+> {
 	private readonly memory = new InMemoryTupleStorage()
-	private readonly external?: TandemBackendStorageApi<DstSchema>
+	private readonly external?: TandemStorageApi<TandemStorageTuple<DstSchema>>
 
-	constructor(external?: TandemBackendStorageApi<DstSchema>) {
+	constructor(external?: TandemStorageApi<TandemStorageTuple<DstSchema>>) {
 		this.external = external
 	}
 
 	/** Every value each server-owned record has had, in commit order; null when absent. */
 	readonly history = new Map(serverOwnedIds.map((id) => [id, ["null"]]))
 
-	scan(args?: ScanStorageArgs): Promise<TandemTuple<DstSchema>[]> {
+	scan(args?: ScanStorageArgs): Promise<TandemStorageTuple<DstSchema>[]> {
 		if (this.external) return this.external.scan(args)
-		return Promise.resolve(this.memory.scan(args) as TandemTuple<DstSchema>[])
+		return Promise.resolve(
+			this.memory.scan(args) as TandemStorageTuple<DstSchema>[],
+		)
 	}
 
-	commit(writes: WriteOps<TandemTuple<DstSchema>>): Promise<void> {
+	commit(writes: WriteOps<TandemStorageTuple<DstSchema>>): Promise<void> {
 		if (this.external)
 			return this.external.commit(writes).then(() => this.recordHistory(writes))
 		this.memory.commit(writes)
@@ -178,7 +182,7 @@ class DstServerStorage implements TandemBackendStorageApi<DstSchema> {
 		return Promise.resolve()
 	}
 
-	private recordHistory(writes: WriteOps<TandemTuple<DstSchema>>) {
+	private recordHistory(writes: WriteOps<TandemStorageTuple<DstSchema>>) {
 		for (const { key, value } of writes.set ?? []) {
 			if (key[0] === "record" && key[1] === "tasks")
 				this.history.get(key[2])?.push(JSON.stringify(value))
@@ -636,7 +640,7 @@ export class DstWorld implements AsyncDisposable {
 		clientCount?: number
 		initialSubscriptions?: DstSubscriptionMode
 		tabs?: number
-		serverStorage?: TandemBackendStorageApi<DstSchema>
+		serverStorage?: TandemStorageApi<TandemStorageTuple<DstSchema>>
 	}): Promise<DstWorld> {
 		const clientNames = Array.from(
 			{ length: clientCount },
@@ -1343,19 +1347,6 @@ export class DstWorld implements AsyncDisposable {
 			{ type: "serverSet" | "serverAppend" | "serverRemove" }
 		>,
 	): DstTraceRecord {
-		const tx = this.harness.server.transact()
-		switch (intent.type) {
-			case "serverSet":
-				tx.set("tasks", intent.item)
-				break
-			case "serverAppend":
-				break
-			case "serverRemove":
-				tx.remove("tasks", intent.id)
-				break
-			default:
-				return unreachable(intent)
-		}
 		// Its pokes, with the records each client views, are events the run can lose.
 		this.activeMutations += 1
 		this.maxMutationsInFlight = Math.max(
@@ -1368,7 +1359,18 @@ export class DstWorld implements AsyncDisposable {
 						id: intent.id,
 						text: intent.text,
 					})
-				: this.harness.server.commit(tx)
+				: this.harness.server.transaction((tx) => {
+						switch (intent.type) {
+							case "serverSet":
+								tx.set("tasks", intent.item)
+								break
+							case "serverRemove":
+								tx.remove("tasks", intent.id)
+								break
+							default:
+								return unreachable(intent)
+						}
+					})
 		this.inFlight.push(
 			committed.then(async (handle) => {
 				await handle.result
@@ -1517,15 +1519,15 @@ export class DstWorld implements AsyncDisposable {
 	}
 
 	private async serverInventory(): Promise<DstInventory> {
-		const tx = this.server.transact()
-		await using cleanup = new errore.AsyncDisposableStack()
-		cleanup.defer(() => tx.cancel())
-		const [projects, tasks, comments, memberships] = await Promise.all([
-			tx.list("projects"),
-			tx.list("tasks"),
-			tx.list("comments"),
-			tx.list("memberships"),
-		])
+		const [projects, tasks, comments, memberships] =
+			await this.server.transaction((tx) =>
+				Promise.all([
+					tx.list("projects"),
+					tx.list("tasks"),
+					tx.list("comments"),
+					tx.list("memberships"),
+				]),
+			)
 		return {
 			projects: [...projects].sort(byId),
 			tasks: [...tasks].sort(byId),
@@ -1659,8 +1661,9 @@ function observedServer(
 	withTabs: boolean,
 ) {
 	return {
-		transact: () => server.transact(),
-		commit: (tx: Parameters<typeof server.commit>[0]) => server.commit(tx),
+		transaction: <Result>(
+			fn: Parameters<typeof server.transaction<Result>>[0],
+		) => server.transaction(fn),
 		// Gatekeeper wraps top-level methods; invoke the server's public named method inside it.
 		appendTask: (args: { id: string; text: string }) =>
 			server.mutate.appendTask(args),

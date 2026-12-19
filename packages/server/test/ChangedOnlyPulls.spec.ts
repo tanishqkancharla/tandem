@@ -9,7 +9,7 @@ import {
 } from "@tanishqkancharla/tandem-core"
 import { assert, expect, test } from "vitest"
 import { TandemServer } from "../src/index.js"
-import { TestTandemServerStorage } from "./TandemServerStorage.fixture.js"
+import { TestTandemStorage } from "./TandemStorage.fixture.js"
 
 type Todo = {
 	id: string
@@ -30,7 +30,7 @@ const open: ScanWindow<TodoSchema> = [
 ]
 const clientId = tag<ClientId>("viewer")
 
-function createServer(storage = new TestTandemServerStorage<TodoSchema>()) {
+function createServer(storage = new TestTandemStorage<TodoSchema>()) {
 	return {
 		server: new TandemServer({ schema, relations: {}, storage }),
 		storage,
@@ -38,9 +38,9 @@ function createServer(storage = new TestTandemServerStorage<TodoSchema>()) {
 }
 
 async function write(server: TandemServer<TodoSchema, {}>, ...todos: Todo[]) {
-	const tx = server.transact()
-	for (const todo of todos) tx.set("todos", todo)
-	await server.commit(tx)
+	await server.transaction((tx) => {
+		for (const todo of todos) tx.set("todos", todo)
+	})
 }
 
 const todo = (id: string, overrides: Partial<Todo> = {}): Todo => ({
@@ -68,9 +68,9 @@ test("a recognized cookie receives only new and changed records and removals", a
 
 	// One edit, one insert, and one delete reach the client; the unchanged record does not.
 	await write(server, todo("edited", { title: "Edited" }), todo("added"))
-	const removeTx = server.transact()
-	removeTx.remove("todos", "deleted")
-	await server.commit(removeTx)
+	await server.transaction((removeTx) => {
+		removeTx.remove("todos", "deleted")
+	})
 	const next = await server.pull({
 		clientId,
 		cookie: first.cookie,
@@ -173,7 +173,7 @@ test("a retry with the cookie of a dropped response resets", async () => {
 })
 
 test("a restarted server resets a client that pulled from the previous instance", async () => {
-	const storage = new TestTandemServerStorage<TodoSchema>()
+	const storage = new TestTandemStorage<TodoSchema>()
 	const { server } = createServer(storage)
 	await write(server, todo("a"))
 	const first = await server.pull({ clientId, scanWindow: all })

@@ -1,14 +1,14 @@
 # Custom storage adapters
 
-Use a custom SQL mapping when your tables differ from Tandem's collection schema. Implement `TandemBackendStorageApi` when your backend needs a different storage API.
+Use a custom SQL mapping when your tables differ from Tandem's collection schema. Implement `TandemStorageApi` when your backend needs a different storage API.
 
 ## Custom SQL mappings
 
-Use the lower-level `TandemServerSqlStorage` when your physical schema differs from the collection schema or your driver is not `pg`, `mysql2`, or D1:
+Use the lower-level `TandemSqlStorage` when your physical schema differs from the collection schema or your driver is not `pg`, `mysql2`, or D1:
 
 ```ts
 import {
-	TandemServerSqlStorage,
+	TandemSqlStorage,
 	type TandemSqlTable,
 } from "@tanishqkancharla/tandem-server/sql"
 
@@ -24,7 +24,7 @@ const tasksTable: TandemSqlTable<Task> = {
 	}),
 }
 
-const storage = new TandemServerSqlStorage<{ tasks: Task }>({
+const storage = new TandemSqlStorage<{ tasks: Task }>({
 	dialect: "sqlite",
 	tables: { tasks: tasksTable },
 	query: async ({ sql, parameters }) =>
@@ -43,7 +43,7 @@ const storage = new TandemServerSqlStorage<{ tasks: Task }>({
 })
 ```
 
-Here `dialect` selects `sqlite`, `postgres`, or `mysql` syntax. `query` returns rows, and `commit` must execute every statement atomically or reject with the whole batch rolled back. Pass parameters to the driver's binding API, never interpolate them into SQL strings. Kysely compiles the statements; these callbacks own execution.
+Here `dialect` selects `sqlite`, `postgres`, or `mysql` syntax. `query` returns rows, and `commit` must execute every statement atomically or reject with the whole batch rolled back. An optional `transaction(fn, { readOnly })` lets several servers share the database: open an interactive transaction, call `fn` with `query` and `commit` that run inside it, and reject with `TandemStorageConflictError` when the database aborts it for a concurrent write. Pass parameters to the driver's binding API, never interpolate them into SQL strings. Kysely compiles the statements; these callbacks own execution.
 
 `encode` returns mapped column values. `decode` returns a complete record, including its ID. For compound IDs, list primary-key columns in the same order as the ID parts. You can also pass `schema` and provide `tables` overrides only for collections that need custom mappings.
 
@@ -53,17 +53,15 @@ The built-in SQL adapter's [limitations](../sql.md#sql-limitations) apply to cus
 
 ## Other storage backends
 
-`TandemServer` accepts a `TandemBackendStorageApi<Schema>` with these methods:
+`TandemServer` accepts a `TandemStorageApi<TandemStorageTuple<Schema>>` with these methods:
 
-| Method                | Contract                                                                                            |
-| --------------------- | --------------------------------------------------------------------------------------------------- |
-| `scan(args?)`         | Read stored tuples within the tuple-database scan bounds.                                           |
-| `commit(writes)`      | Apply the whole write batch atomically, including record changes and mutation acknowledgements.     |
-| `close()`             | Release resources owned by the adapter.                                                             |
-| `subscribe(onChange)` | Optional: notify after external changes become readable; return a synchronous unsubscribe function. |
+| Method                     | Contract                                                                                                                                                                                                                                                                                                                                                                   |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `scan(args?)`              | Read stored tuples within the tuple-database scan bounds.                                                                                                                                                                                                                                                                                                                  |
+| `commit(writes)`           | Apply the whole write batch atomically, including record changes and mutation acknowledgements.                                                                                                                                                                                                                                                                            |
+| `close()`                  | Release resources owned by the adapter.                                                                                                                                                                                                                                                                                                                                    |
+| `transaction(fn, options)` | Only for storage that isolates concurrent writers: run `fn` in one interactive transaction at snapshot isolation or stronger, passing it `scan` and `commit` that use that transaction. Reject with `TandemStorageConflictError` when the database aborts it for a concurrent write; Tandem reruns the work. Do not emulate it: without it, run writes through one server. |
 
-The tuple union includes application records and per-client mutation acknowledgements. Persist both if accepted mutations must not run again after a restart. Use the exported `TandemTuple` and `TandemBackendStorageApi` types from `@tanishqkancharla/tandem-server` rather than defining a second tuple format.
-
-Storage notifications ask connected clients to pull; they do not carry records. Notify only after the new values are readable through `scan`, and do not await client pulls inside the callback. Duplicate notifications are allowed.
+The tuple union includes application records and per-client mutation acknowledgements. Persist both if accepted mutations must not run again after a restart. Use the exported `TandemStorageTuple` and `TandemStorageApi` types from `@tanishqkancharla/tandem-server` rather than defining a second tuple format.
 
 Client persistence uses a separate `TandemClientStorageApi`, including `clear()` and atomic durable writes. See [Client persistence](../client.md#persistence); a server adapter is not a client cache.
