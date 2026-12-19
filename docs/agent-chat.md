@@ -201,9 +201,9 @@ async function streamReply(id: string, threadId: string) {
 	const stream = streamText({ model, messages: await threadContext(threadId) })
 	for await (const delta of stream.textStream)
 		await server.mutate.appendReply({ id, text: delta })
-	const tx = server.transact()
-	await tx.update("messages", id, { status: "complete" })
-	await server.commit(tx)
+	await server.transaction((tx) =>
+		tx.update("messages", id, { status: "complete" }),
+	)
 }
 ```
 

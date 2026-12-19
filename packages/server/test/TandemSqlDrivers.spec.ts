@@ -198,9 +198,9 @@ for (const dialect of ["d1", "postgres", "mysql"] as const) {
 			expect(await reopened.query({ collection: "tasks" })).toEqual([
 				{ id: "existing", text, done: true, score: 2.25 },
 			])
-			const remove = reopened.transact()
-			remove.remove("tasks", "existing")
-			await reopened.commit(remove)
+			await reopened.transaction((remove) => {
+				remove.remove("tasks", "existing")
+			})
 			expect(await db.query("select * from tasks")).toEqual([])
 		})
 
@@ -342,30 +342,46 @@ for (const dialect of ["d1", "postgres", "mysql"] as const) {
 				expect(await db.query("select * from tasks")).toEqual([])
 			})
 
-			test("reject a server transaction whose read a push made stale", async () => {
+			test("retry a server transaction when a concurrent push updates the same row", async () => {
 				await using cleanup = new errore.AsyncDisposableStack()
 				cleanup.defer(() => server.close())
-				const each = backend()
-				cleanup.defer(() => each.close())
-				await each.push({
+				const [serverA, serverB] = [backend(), backend()]
+				cleanup.defer(() => serverA.close())
+				cleanup.defer(() => serverB.close())
+				await serverA.push({
 					clientId: tag<ClientId>("seed"),
 					mutations: [appendMutation("s")],
 				})
 
-				const raw = each.transact()
-				const task = await raw.get("tasks", "shared")
-				const pushed = await each.push({
+				let attempts = 0
+				const readFirst = Promise.withResolvers<void>()
+				const pushDone = Promise.withResolvers<void>()
+				const serverTx = serverA.transaction(async (tx) => {
+					attempts += 1
+					const task = await tx.get("tasks", "shared")
+					if (attempts === 1) {
+						readFirst.resolve()
+						// On MySQL SERIALIZABLE, a read holds a shared lock until the
+						// push starts waiting and triggers a deadlock; do not deadlock
+						// the test harness by waiting for pushDone before writing on MySQL.
+						if (dialect === "postgres") await pushDone.promise
+					}
+					tx.set("tasks", { ...task!, text: `${task!.text}R` })
+					return task!.text
+				})
+				await readFirst.promise
+				const pushed = await serverB.push({
 					clientId: tag<ClientId>("pusher"),
 					mutations: [appendMutation("P")],
 				})
-				raw.set("tasks", { ...task!, text: `${task!.text}R` })
-				const committed = await each.commit(raw).catch((error) => error)
+				pushDone.resolve()
+				await serverTx
 
 				expect(pushed).toEqual({ ok: true })
-				expect(committed).toBeInstanceOf(Error)
 				expect(await db.query("select text from tasks")).toEqual([
-					{ text: "sP" },
+					{ text: expect.stringMatching(/^s(PR|RP)$/) },
 				])
+				if (dialect === "postgres") expect(attempts).toBeGreaterThanOrEqual(2)
 			})
 
 			test("pull an acknowledgement and its writes from one snapshot", async () => {

@@ -181,10 +181,10 @@ describe("TandemClient sync", () => {
 			const query = { collection: "todos" } as const
 			const original = todo("a", { text: "Original" })
 			const removed = todo("b", { text: "Remove externally" })
-			const seedTx = server.transact()
-			seedTx.set("todos", original)
-			seedTx.set("todos", removed)
-			await server.commit(seedTx)
+			await server.transaction((seedTx) => {
+				seedTx.set("todos", original)
+				seedTx.set("todos", removed)
+			})
 			for (const client of [client1, client2]) {
 				client.subscribe(query)
 				await (
@@ -470,9 +470,9 @@ test("a pull response that arrives after disconnect is not applied", async ({
 	await client.connect()
 
 	// The server answers a pull that was in flight when the client disconnected.
-	const tx = server.transact()
-	tx.set("todos", todo("late"))
-	await server.commit(tx)
+	await server.transaction((tx) => {
+		tx.set("todos", todo("late"))
+	})
 	hold = true
 	const started = pulls
 	const pulling = client.pullFromRemote()

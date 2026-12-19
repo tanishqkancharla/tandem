@@ -108,5 +108,4 @@ From the [Phase 4](04-phase-4-stateless-backend.md) review, each fixed when it i
 - MySQL lock-wait timeouts are not retried.
 - Retry backoff uses `Math.random`, not the backend's `rng`.
 - Two mutators that each read one record and write the other ("write skew") can both commit. `SERIALIZABLE` on Postgres would close it at the cost of more retries.
-- `backend.commit(transact())` is not isolated across instances on storage without `transaction`; [Phase 5](05-phase-5-backend-cleanup.md) runs it in a storage transaction where one exists.
 

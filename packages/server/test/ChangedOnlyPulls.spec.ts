@@ -38,9 +38,9 @@ function createServer(storage = new TestTandemStorage<TodoSchema>()) {
 }
 
 async function write(server: TandemServer<TodoSchema, {}>, ...todos: Todo[]) {
-	const tx = server.transact()
-	for (const todo of todos) tx.set("todos", todo)
-	await server.commit(tx)
+	await server.transaction((tx) => {
+		for (const todo of todos) tx.set("todos", todo)
+	})
 }
 
 const todo = (id: string, overrides: Partial<Todo> = {}): Todo => ({
@@ -68,9 +68,9 @@ test("a recognized cookie receives only new and changed records and removals", a
 
 	// One edit, one insert, and one delete reach the client; the unchanged record does not.
 	await write(server, todo("edited", { title: "Edited" }), todo("added"))
-	const removeTx = server.transact()
-	removeTx.remove("todos", "deleted")
-	await server.commit(removeTx)
+	await server.transaction((removeTx) => {
+		removeTx.remove("todos", "deleted")
+	})
 	const next = await server.pull({
 		clientId,
 		cookie: first.cookie,

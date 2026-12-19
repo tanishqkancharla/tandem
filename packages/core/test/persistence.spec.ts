@@ -382,9 +382,9 @@ describe("TandemClient persistence", () => {
 					text: "Server corrected",
 					priority: 9,
 				})
-				const serverTx = server.transact()
-				serverTx.set("todos", authoritative)
-				await server.commit(serverTx)
+				await server.transaction((serverTx) => {
+					serverTx.set("todos", authoritative)
+				})
 				const pull = await client.pullFromRemote()
 				await pull.continueTo("client")
 				await pull.continueTo("server")
@@ -427,9 +427,9 @@ describe("TandemClient persistence", () => {
 		rng,
 	}) => {
 		const initial = todo("lost-update", { text: "Before", priority: 3 })
-		const seedTx = server.transact()
-		seedTx.set("todos", initial)
-		await server.commit(seedTx)
+		await server.transaction((seedTx) => {
+			seedTx.set("todos", initial)
+		})
 		const requests: Parameters<RemoteApi<TestsSchema>["push"]>[0][] = []
 		await using harness = createCheckpointGatekeeper({
 			storage: makeStorage<TestsSchema>(),
@@ -481,12 +481,12 @@ describe("TandemClient persistence", () => {
 		])
 
 		// Reapplying this duplicate would undo another writer's SAME-field correction.
-		const correctionTx = server.transact()
-		await correctionTx.update("todos", initial.id, {
-			done: false,
-			text: "Corrected after acceptance",
-		})
-		await server.commit(correctionTx)
+		await server.transaction((correctionTx) =>
+			correctionTx.update("todos", initial.id, {
+				done: false,
+				text: "Corrected after acceptance",
+			}),
+		)
 		expect(await server.push(acceptedRequest)).toEqual({ ok: true })
 		const corrected = todo("lost-update", {
 			text: "Corrected after acceptance",
@@ -514,9 +514,9 @@ describe("TandemClient persistence", () => {
 		rng,
 	}) => {
 		const initial = todo("partial-ack", { text: "Initial", priority: 3 })
-		const seedTx = server.transact()
-		seedTx.set("todos", initial)
-		await server.commit(seedTx)
+		await server.transaction((seedTx) => {
+			seedTx.set("todos", initial)
+		})
 		const storage = makeStorage<TestsSchema>()
 		const requests: Parameters<RemoteApi<TestsSchema>["push"]>[0][] = []
 		await using harness = new Gatekeeper()
@@ -565,12 +565,12 @@ describe("TandemClient persistence", () => {
 		await (
 			await client.commit(laterTx)
 		).result
-		const correctionTx = server.transact()
-		await correctionTx.update("todos", initial.id, {
-			done: false,
-			text: "New confirmed title",
-		})
-		await server.commit(correctionTx)
+		await server.transaction((correctionTx) =>
+			correctionTx.update("todos", initial.id, {
+				done: false,
+				text: "New confirmed title",
+			}),
+		)
 
 		// Pull acknowledges only the first update; the later priority stays optimistic.
 		await harness.activateGates()
@@ -778,9 +778,9 @@ describe("TandemClient persistence", () => {
 				text: "Server corrected",
 				priority: 4,
 			})
-			const serverTx = server.transact()
-			serverTx.set("todos", authoritative)
-			await server.commit(serverTx)
+			await server.transaction((serverTx) => {
+				serverTx.set("todos", authoritative)
+			})
 			const previous = await checkpointStorage.scan()
 			const pull = await client.pullFromRemote()
 			await pull.continueTo("client")
@@ -1178,9 +1178,9 @@ describe("TandemClient persistence", () => {
 			startAt: new EventStart("2026-05-06T18:30:00.000Z"),
 		}
 		const confirmed = { ...previous, title: "Remote title" }
-		const seedTx = remote.transact()
-		seedTx.set("events", previous)
-		await remote.commit(seedTx)
+		await remote.transaction((seedTx) => {
+			seedTx.set("events", previous)
+		})
 
 		// Save field intent through the public API while disconnected, then reopen the store.
 		const dbName = rng.next("pending-field-update")
@@ -1223,9 +1223,9 @@ describe("TandemClient persistence", () => {
 		await first.crash("client")
 		await storage.close()
 
-		const remoteTx = remote.transact()
-		await remoteTx.update("events", previous.id, { title: confirmed.title })
-		await remote.commit(remoteTx)
+		await remote.transaction((remoteTx) =>
+			remoteTx.update("events", previous.id, { title: confirmed.title }),
+		)
 		const reopened = makeStorage<TestsEventSchema>({
 			dbName,
 			schema: testsEventRuntimeSchema,
@@ -1296,9 +1296,9 @@ describe("TandemClient persistence", () => {
 			...confirmed,
 			startAt: new EventStart("2026-05-08T08:00:00.000Z"),
 		}
-		const correctionTx = remote.transact()
-		correctionTx.set("events", correction)
-		await remote.commit(correctionTx)
+		await remote.transaction((correctionTx) => {
+			correctionTx.set("events", correction)
+		})
 		await (
 			await harness.client.pullFromRemote()
 		).result

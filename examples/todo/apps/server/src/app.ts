@@ -23,21 +23,21 @@ async function seedIfEmpty(server: TodoServer) {
 	if (todos instanceof Error) return todos
 	if (todos.length > 0) return
 
-	const tx = server.transact()
-	tx.set("todos", {
-		id: "welcome",
-		text: "Build something with Tandem",
-		complete: false,
-		createdAt: Date.now(),
-	})
-	tx.set("todos", {
-		id: "maui",
-		text: "Style it with Maui color tokens",
-		complete: true,
-		createdAt: Date.now() - 1,
-	})
 	return server
-		.commit(tx)
+		.transaction((tx) => {
+			tx.set("todos", {
+				id: "welcome",
+				text: "Build something with Tandem",
+				complete: false,
+				createdAt: Date.now(),
+			})
+			tx.set("todos", {
+				id: "maui",
+				text: "Style it with Maui color tokens",
+				complete: true,
+				createdAt: Date.now() - 1,
+			})
+		})
 		.catch(
 			(cause) => new TodoHonoError({ operation: "write seed data", cause }),
 		)
