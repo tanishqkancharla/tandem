@@ -2,7 +2,6 @@ import * as errore from "errore"
 
 export type TandemBackendOperation =
 	| "after"
-	| "cancel"
 	| "close"
 	| "commit"
 	| "connect"

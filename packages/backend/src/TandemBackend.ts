@@ -48,7 +48,6 @@ import { AsyncTupleDatabaseClient } from "tuple-database"
 import type {
 	AsyncTupleDatabaseApi,
 	AsyncTupleRootTransactionApi,
-	ReadOnlyAsyncTupleDatabaseClientApi,
 	WriteOps,
 } from "tuple-database"
 import {
@@ -564,11 +563,14 @@ export class TandemBackend<
 		// One snapshot, so a query never sees part of a concurrent commit.
 		const result = await this.atomically(
 			(db) =>
-				this.runQuery(
+				executeQueryAsync<Schema, Relations, Query>(
 					db as unknown as AsyncTupleDatabaseClient<
 						SchemaToTupleSchema<Schema>
 					>,
+					this.relations,
 					query,
+				).catch(
+					(cause) => new TandemBackendError({ operation: "query", cause }),
 				),
 			"query",
 		)
@@ -583,19 +585,6 @@ export class TandemBackend<
 			.close()
 			.catch((cause) => new TandemBackendError({ operation: "close", cause }))
 		if (result instanceof Error) throw result
-	}
-
-	private runQuery<Query extends RelationalQuery<Schema, Relations>>(
-		db: ReadOnlyAsyncTupleDatabaseClientApi<SchemaToTupleSchema<Schema>>,
-		query: Query,
-	): Promise<
-		TandemBackendError | RelationalQueryResult<Schema, Relations, Query>
-	> {
-		return executeQueryAsync<Schema, Relations, Query>(
-			db,
-			this.relations,
-			query,
-		).catch((cause) => new TandemBackendError({ operation: "query", cause }))
 	}
 
 	private async applyPush(
