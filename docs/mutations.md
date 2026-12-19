@@ -34,7 +34,7 @@ This example runs client and server in one process. Across the network, use the 
 
 `defineMutators(schema, definitions)` defines a registry of several operations. Names and argument types flow into `client.mutate` and `server.mutate`. Validators such as Zod are application dependencies.
 
-The mutator transaction exposes async `get`, `scan`, and `update`, plus synchronous `set` and `remove`. The client runs the definition optimistically, then sends its name and arguments. The server serializes named calls and runs each definition against its latest committed state. During a rebase, the client replays recorded operations rather than rerunning the definition. Keep external side effects out of `run`.
+The mutator transaction exposes async `get`, `scan`, and `update`, plus synchronous `set` and `remove`. The client runs the definition optimistically, then sends its name and arguments. The server runs each definition against committed state—in a serialized queue on non-transactional storage, or in a database transaction retried on conflict on PostgreSQL and MySQL. During a rebase, the client replays recorded operations rather than rerunning the definition. Keep external side effects out of `run`.
 
 ## Server hooks
 
@@ -72,7 +72,7 @@ await client.commit(tx)
 | `remove(collection, id)`          | Remove a record.                                                                                       |
 | `cancel()`                        | Discard the uncommitted transaction.                                                                   |
 
-An update cannot change identity or delete fields. Supplied objects and arrays replace the whole field. Do not pass `undefined` to clear a field: the local record changes, but a JSON transport drops the key, so the server keeps its value. Store `null`, or `set` the record without the field. For server transactions, reads, `update`, and `cancel` are async; use `server.commit(tx)`. See [Server](server.md#read-and-write-on-the-server).
+An update cannot change identity or delete fields. Supplied objects and arrays replace the whole field. Do not pass `undefined` to clear a field: the local record changes, but a JSON transport drops the key, so the server keeps its value. Store `null`, or `set` the record without the field. For server transactions, reads and `update` are async inside `server.transaction(async (tx) => { ... })`. See [Server](server.md#read-and-write-on-the-server).
 
 ## Completion and failures
 

@@ -103,7 +103,7 @@ Committed in `2c4fa4d` on `phase-4-stateless-backend`. All suites pass: core 173
 Differences from the plan:
 
 - **`TandemMemoryStorage` waits for [Phase 8](08-phase-8-hosted-engine.md).** Nothing uses it before the engine keeps state.
-- **`backend.commit(transact())` is unchanged.** Its reads happen before `commit`, outside any storage transaction, so running the commit in one would not isolate them. The [Phase 4 follow-up](09-deferred.md#phase-4-follow-ups) stands; server code that reads before it writes should use named mutators.
+- **`backend.transact()` / `backend.commit()` was replaced by `backend.transaction(fn)`** in `c766376`, running ad hoc server writes through `atomically()` with the same snapshot isolation and conflict retries as named mutators.
 - **A storage object with an extra `subscribe` method still type-checks**, since TypeScript only rejects extra properties on object literals. The type tests check that `server.subscribe` is gone and that a transaction callback cannot call `transaction` or `close`.
 - **No new test for the query snapshot.** A query of one collection is one SQL statement, already consistent; only relation includes read more than once. The pull snapshot test from Phase 4 covers the shared path.
 - **The two client tests that used storage notifications** now poke clients through `server.engine.commit`, so they still cover a poke during a pull and duplicate pokes.
