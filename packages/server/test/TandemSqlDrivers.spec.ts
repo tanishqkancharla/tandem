@@ -451,6 +451,27 @@ for (const dialect of ["d1", "postgres", "mysql"] as const) {
 				expect(pulls).toBeGreaterThan(5)
 				expect(torn).toEqual([])
 			})
+
+			test("does not retry an application error that carries a SQL conflict code", async () => {
+				await using cleanup = new errore.AsyncDisposableStack()
+				cleanup.defer(() => server.close())
+				const each = backend()
+				cleanup.defer(() => each.close())
+				const appError = Object.assign(new Error("Application refused"), {
+					code: dialect === "postgres" ? "23505" : "ER_DUP_ENTRY",
+				})
+				let attempts = 0
+
+				const thrown = await each
+					.transaction(() => {
+						attempts += 1
+						throw appError
+					})
+					.catch((error: unknown) => error)
+
+				expect(attempts).toBe(1)
+				expect(thrown).toBe(appError)
+			})
 		})
 
 		test("rolls back failed writes and retries the same mutation atomically", async () => {
