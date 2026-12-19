@@ -50,9 +50,7 @@ const test = baseTest.extend<{
 		name: string,
 		scanWindow: ScanWindow<ChatSchema>,
 	) => Promise<number[]>
-	commit: (
-		write: (tx: ReturnType<ChatServer["transact"]>) => void,
-	) => Promise<void>
+	commit: (write: Parameters<ChatServer["transaction"]>[0]) => Promise<void>
 }>({
 	server: async ({}, use) => {
 		const server = new TandemServer({
@@ -79,11 +77,11 @@ const test = baseTest.extend<{
 		})
 	},
 	commit: async ({ server }, use) => {
-		await use(async (write) => {
-			const tx = server.transact()
-			write(tx)
-			await server.commit(tx)
-		})
+		await use((write) =>
+			server.transaction(async (tx) => {
+				await write(tx)
+			}),
+		)
 	},
 })
 
@@ -118,9 +116,9 @@ test("a commit pokes each viewer whose queries read a collection it changed", as
 	expect(threadTitles).toEqual([])
 
 	// A partial update pokes too; the pull it starts sends the full record.
-	const viewTx = server.transact()
-	await viewTx.update("threads", "thread-1", { title: "Renamed" })
-	await server.commit(viewTx)
+	await server.transaction((viewTx) =>
+		viewTx.update("threads", "thread-1", { title: "Renamed" }),
+	)
 	expect(threadTitles).toEqual([1])
 	expect(withMessages).toEqual([1, 2])
 	expect(threadOne).toEqual([1])
@@ -164,10 +162,10 @@ test("an ordinary commit runs no viewer's query", async () => {
 	const scansPerCommit = async (viewers: number) => {
 		const storage = new CountingStorage()
 		const server = new TandemServer({ schema, relations, storage })
-		const seedTx = server.transact()
-		for (let index = 0; index < 500; index++)
-			seedTx.set("messages", message(`m${index}`, { createdAt: index }))
-		await server.commit(seedTx)
+		await server.transaction((seedTx) => {
+			for (let index = 0; index < 500; index++)
+				seedTx.set("messages", message(`m${index}`, { createdAt: index }))
+		})
 		for (let index = 0; index < viewers; index++) {
 			const clientId = tag<ClientId>(`viewer-${index}`)
 			await server.connect({ clientId, poke: () => Promise.resolve() })
@@ -179,9 +177,9 @@ test("an ordinary commit runs no viewer's query", async () => {
 			})
 		}
 		reads.scans = 0
-		const tx = server.transact()
-		tx.set("messages", message("m250", { text: "Edited" }))
-		await server.commit(tx)
+		await server.transaction((tx) => {
+			tx.set("messages", message("m250", { text: "Edited" }))
+		})
 		const scans = reads.scans
 		await server.close()
 		return scans
@@ -208,9 +206,9 @@ test("a pull queued behind a commit when the last connection closes records no w
 	await server.pull({ clientId, scanWindow })
 
 	// A pull queued behind a commit runs after the connection closes.
-	const busyTx = server.transact()
-	busyTx.set("messages", message("other", { threadId: "thread-2" }))
-	const committing = server.commit(busyTx)
+	const committing = server.transaction((busyTx) => {
+		busyTx.set("messages", message("other", { threadId: "thread-2" }))
+	})
 	const queuedPull = server.pull({ clientId, scanWindow })
 	await disconnect()
 	await Promise.all([committing, queuedPull])

@@ -1347,19 +1347,6 @@ export class DstWorld implements AsyncDisposable {
 			{ type: "serverSet" | "serverAppend" | "serverRemove" }
 		>,
 	): DstTraceRecord {
-		const tx = this.harness.server.transact()
-		switch (intent.type) {
-			case "serverSet":
-				tx.set("tasks", intent.item)
-				break
-			case "serverAppend":
-				break
-			case "serverRemove":
-				tx.remove("tasks", intent.id)
-				break
-			default:
-				return unreachable(intent)
-		}
 		// Its pokes, with the records each client views, are events the run can lose.
 		this.activeMutations += 1
 		this.maxMutationsInFlight = Math.max(
@@ -1372,7 +1359,18 @@ export class DstWorld implements AsyncDisposable {
 						id: intent.id,
 						text: intent.text,
 					})
-				: this.harness.server.commit(tx)
+				: this.harness.server.transaction((tx) => {
+						switch (intent.type) {
+							case "serverSet":
+								tx.set("tasks", intent.item)
+								break
+							case "serverRemove":
+								tx.remove("tasks", intent.id)
+								break
+							default:
+								return unreachable(intent)
+						}
+					})
 		this.inFlight.push(
 			committed.then(async (handle) => {
 				await handle.result
@@ -1521,15 +1519,15 @@ export class DstWorld implements AsyncDisposable {
 	}
 
 	private async serverInventory(): Promise<DstInventory> {
-		const tx = this.server.transact()
-		await using cleanup = new errore.AsyncDisposableStack()
-		cleanup.defer(() => tx.cancel())
-		const [projects, tasks, comments, memberships] = await Promise.all([
-			tx.list("projects"),
-			tx.list("tasks"),
-			tx.list("comments"),
-			tx.list("memberships"),
-		])
+		const [projects, tasks, comments, memberships] =
+			await this.server.transaction((tx) =>
+				Promise.all([
+					tx.list("projects"),
+					tx.list("tasks"),
+					tx.list("comments"),
+					tx.list("memberships"),
+				]),
+			)
 		return {
 			projects: [...projects].sort(byId),
 			tasks: [...tasks].sort(byId),
@@ -1663,8 +1661,9 @@ function observedServer(
 	withTabs: boolean,
 ) {
 	return {
-		transact: () => server.transact(),
-		commit: (tx: Parameters<typeof server.commit>[0]) => server.commit(tx),
+		transaction: <Result>(
+			fn: Parameters<typeof server.transaction<Result>>[0],
+		) => server.transaction(fn),
 		// Gatekeeper wraps top-level methods; invoke the server's public named method inside it.
 		appendTask: (args: { id: string; text: string }) =>
 			server.mutate.appendTask(args),

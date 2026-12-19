@@ -166,11 +166,11 @@ async function failInterruptedReplies(tandem: ChatTandem) {
 		where: { status: "streaming" },
 	})
 	if (!interrupted.length) return
-	const tx = tandem.transact()
-	for (const message of interrupted) {
-		tx.set("messages", { ...message, status: "error", updatedAt: Date.now() })
-	}
-	await tandem.commit(tx)
+	await tandem.transaction((tx) => {
+		for (const message of interrupted) {
+			tx.set("messages", { ...message, status: "error", updatedAt: Date.now() })
+		}
+	})
 }
 
 class ChatServer {
@@ -258,26 +258,27 @@ class ChatServer {
 
 	private async streamReply(userMessage: Message) {
 		const id = replyId(userMessage.id)
-		const claimTx = this.tandem.transact()
-		// A retried push must not start a second reply.
-		if (await claimTx.get("messages", id)) return claimTx.cancel()
-		const reply: Message = {
-			id,
-			threadId: userMessage.threadId,
-			role: "assistant",
-			status: "streaming",
-			createdAt: userMessage.createdAt + 1,
-			updatedAt: Date.now(),
-		}
-		claimTx.set("messages", reply)
-		await this.tandem.commit(claimTx)
+		const reply = await this.tandem.transaction(async (tx) => {
+			// A retried push must not start a second reply.
+			if (await tx.get("messages", id)) return undefined
+			const created: Message = {
+				id,
+				threadId: userMessage.threadId,
+				role: "assistant",
+				status: "streaming",
+				createdAt: userMessage.createdAt + 1,
+				updatedAt: Date.now(),
+			}
+			tx.set("messages", created)
+			return created
+		})
+		if (!reply) return
 
 		// The server is the reply record's only writer, so each save sets it whole.
-		const saveStatus = (status: Message["status"]) => {
-			const tx = this.tandem.transact()
-			tx.set("messages", { ...reply, status, updatedAt: Date.now() })
-			return this.tandem.commit(tx)
-		}
+		const saveStatus = (status: Message["status"]) =>
+			this.tandem.transaction((tx) => {
+				tx.set("messages", { ...reply, status, updatedAt: Date.now() })
+			})
 		// Clients treat a reply that stops saving for 15 seconds as failed.
 		const heartbeat = setInterval(
 			() => void saveStatus("streaming").catch(console.error),
@@ -321,10 +322,10 @@ class ChatServer {
 			})
 			let saved: UIPart[] = []
 			for await (const message of messages) {
-				const tx = this.tandem.transact()
-				saveParts(tx, reply, saved, message.parts)
+				await this.tandem.transaction((tx) => {
+					saveParts(tx, reply, saved, message.parts)
+				})
 				saved = message.parts
-				await this.tandem.commit(tx)
 				await checkStop()
 			}
 		})().catch((cause) => new ReplyError({ id, cause }))

@@ -247,17 +247,17 @@ class ChatServer {
 			for await (const delta of result.textStream)
 				await this.tandem.mutate.appendReply({ id, text: delta })
 		})().catch((cause) => new Error(`Reply ${id} failed`, { cause }))
-		const tx = this.tandem.transact()
-		await tx.update("messages", id, {
-			status:
-				streamed instanceof Error
-					? "error"
-					: controller.signal.aborted
-						? "stopped"
-						: "complete",
-			updatedAt: Date.now(),
-		})
-		await this.tandem.commit(tx)
+		await this.tandem.transaction((tx) =>
+			tx.update("messages", id, {
+				status:
+					streamed instanceof Error
+						? "error"
+						: controller.signal.aborted
+							? "stopped"
+							: "complete",
+				updatedAt: Date.now(),
+			}),
+		)
 		if (streamed instanceof Error) return streamed
 	}
 }

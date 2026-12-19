@@ -55,12 +55,12 @@ export class TandemServer<
 		return this.backend.mutate
 	}
 
-	transact(): TandemBackendTransaction<Schema, Relations> {
-		return this.backend.transact()
-	}
-
-	commit(transaction: TandemBackendTransaction<Schema, Relations>) {
-		return this.backend.commit(transaction)
+	transaction<Result>(
+		fn: (
+			tx: TandemBackendTransaction<Schema, Relations>,
+		) => Promise<Result> | Result,
+	): Promise<Result> {
+		return this.backend.transaction(fn)
 	}
 
 	query<Query extends RelationalQuery<Schema, Relations>>(

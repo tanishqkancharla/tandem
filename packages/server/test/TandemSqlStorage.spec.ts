@@ -160,9 +160,9 @@ for (const dialect of ["sqlite", "postgres", "mysql"] as const) {
 				expect(await server.query({ collection: "tasks" })).toEqual([
 					{ id: "a", text: "Existing", done: false },
 				])
-				const tx = server.transact()
-				await tx.update("tasks", "a", { text: "Edited", done: true })
-				await server.commit(tx)
+				await server.transaction((tx) =>
+					tx.update("tasks", "a", { text: "Edited", done: true }),
+				)
 				expect(
 					await db.query({ sql: "select * from app_tasks", parameters: [] }),
 				).toEqual([
@@ -177,24 +177,24 @@ for (const dialect of ["sqlite", "postgres", "mysql"] as const) {
 			})
 
 			test("scans compound IDs in numeric order and deletes only the selected row", async () => {
-				const tx = server.transact()
-				for (const sequence of [2, 10, 1])
-					tx.set("messages", { id: ["room", sequence], body: `${sequence}` })
-				tx.set("messages", { id: ["other", 1], body: "other room" })
-				await server.commit(tx)
-				const read = server.transact()
-				expect(
-					await read.scan("messages", {
-						prefix: ["room"],
-						reverse: true,
-						limit: 2,
-					}),
-				).toEqual([
-					{ id: ["room", 10], body: "10" },
-					{ id: ["room", 2], body: "2" },
-				])
-				read.remove("messages", ["room", 2])
-				await server.commit(read)
+				await server.transaction((tx) => {
+					for (const sequence of [2, 10, 1])
+						tx.set("messages", { id: ["room", sequence], body: `${sequence}` })
+					tx.set("messages", { id: ["other", 1], body: "other room" })
+				})
+				await server.transaction(async (read) => {
+					expect(
+						await read.scan("messages", {
+							prefix: ["room"],
+							reverse: true,
+							limit: 2,
+						}),
+					).toEqual([
+						{ id: ["room", 10], body: "10" },
+						{ id: ["room", 2], body: "2" },
+					])
+					read.remove("messages", ["room", 2])
+				})
 				expect(await server.query({ collection: "messages" })).toHaveLength(3)
 				expect(
 					await db.query({
@@ -211,12 +211,14 @@ for (const dialect of ["sqlite", "postgres", "mysql"] as const) {
 						parameters: [],
 					},
 				])
-				const first = server.transact()
-				first.set("tasks", { id: "a", text: "Unique", done: false })
-				await server.commit(first)
-				const conflicting = server.transact()
-				conflicting.set("tasks", { id: "b", text: "Unique", done: true })
-				await expect(server.commit(conflicting)).rejects.toThrow()
+				await server.transaction((first) => {
+					first.set("tasks", { id: "a", text: "Unique", done: false })
+				})
+				await expect(
+					server.transaction((conflicting) => {
+						conflicting.set("tasks", { id: "b", text: "Unique", done: true })
+					}),
+				).rejects.toThrow()
 				expect(await server.query({ collection: "tasks" })).toEqual([
 					{ id: "a", text: "Unique", done: false },
 				])
@@ -277,9 +279,9 @@ for (const dialect of ["sqlite", "postgres", "mysql"] as const) {
 			})
 
 			test("reopens durable records and borrows the database lifetime", async () => {
-				const tx = server.transact()
-				tx.set("tasks", { id: "saved", text: "Durable record", done: false })
-				await server.commit(tx)
+				await server.transaction((tx) => {
+					tx.set("tasks", { id: "saved", text: "Durable record", done: false })
+				})
 				await server.close()
 				const reopened = new TandemServer({
 					schema,
@@ -310,9 +312,9 @@ for (const dialect of ["sqlite", "postgres", "mysql"] as const) {
 					],
 				})
 				expect(await server.push(setText(1, "First"))).toEqual({ ok: true })
-				const edit = server.transact()
-				await edit.update("tasks", "a", { text: "Later edit" })
-				await server.commit(edit)
+				await server.transaction((edit) =>
+					edit.update("tasks", "a", { text: "Later edit" }),
+				)
 				await server.close()
 				const restarted = new TandemServer({
 					schema,

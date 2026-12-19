@@ -50,10 +50,10 @@ const server = new TandemServer<Schema, {}>({
 		close: async () => {},
 	},
 })
-const seedTx = server.transact()
-for (let index = 0; index < rows; index++)
-	seedTx.set("items", { id: String(index), value: 0, text: "x".repeat(80) })
-await server.commit(seedTx)
+await server.transaction((seedTx) => {
+	for (let index = 0; index < rows; index++)
+		seedTx.set("items", { id: String(index), value: 0, text: "x".repeat(80) })
+})
 
 const browser = new InMemoryTabs()
 const clients: TandemClient<Schema>[] = []

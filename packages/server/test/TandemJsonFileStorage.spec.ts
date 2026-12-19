@@ -44,13 +44,13 @@ test("persists TandemServer transactions across storage instances", async ({
 	filePath,
 }) => {
 	const firstServer = createServer(filePath)
-	const create = firstServer.transact()
-	create.set("todos", {
-		id: "todo-1",
-		title: "Ship TandemServer",
-		completed: false,
+	await firstServer.transaction((create) => {
+		create.set("todos", {
+			id: "todo-1",
+			title: "Ship TandemServer",
+			completed: false,
+		})
 	})
-	await firstServer.commit(create)
 	await firstServer.close()
 
 	const secondServer = createServer(filePath)
@@ -62,9 +62,9 @@ test("persists TandemServer transactions across storage instances", async ({
 		},
 	])
 
-	const complete = secondServer.transact()
-	await complete.update("todos", "todo-1", { completed: true })
-	await secondServer.commit(complete)
+	await secondServer.transaction((complete) =>
+		complete.update("todos", "todo-1", { completed: true }),
+	)
 	await secondServer.close()
 
 	const thirdServer = createServer(filePath)

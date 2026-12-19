@@ -89,9 +89,9 @@ describe("TandemClient sync conflicts", () => {
 			const { client1, client2 } = gatekeeper
 			client1.subscribe({ collection: "todos" })
 			client2.subscribe({ collection: "todos" })
-			const seedTx = server.transact()
-			seedTx.set("todos", todo("shared", { text: "Original", priority: 3 }))
-			await server.commit(seedTx)
+			await server.transaction((seedTx) => {
+				seedTx.set("todos", todo("shared", { text: "Original", priority: 3 }))
+			})
 			await (
 				await client1.pullFromRemote()
 			).result
@@ -173,10 +173,10 @@ describe("TandemClient sync conflicts", () => {
 			const { client1, client2 } = gatekeeper
 			client1.subscribe({ collection: "todos" })
 			client2.subscribe({ collection: "todos" })
-			const seedTx = server.transact()
-			seedTx.set("todos", todo("deleted", { text: "Original", priority: 3 }))
-			seedTx.set("todos", todo("survivor", { priority: 8 }))
-			await server.commit(seedTx)
+			await server.transaction((seedTx) => {
+				seedTx.set("todos", todo("deleted", { text: "Original", priority: 3 }))
+				seedTx.set("todos", todo("survivor", { priority: 8 }))
+			})
 			await (
 				await client1.pullFromRemote()
 			).result
@@ -245,9 +245,9 @@ describe("TandemClient sync conflicts", () => {
 			const { client1, client2 } = gatekeeper
 			client1.subscribe({ collection: "todos" })
 			client2.subscribe({ collection: "todos" })
-			const seedTx = server.transact()
-			seedTx.set("todos", todo("shared", { text: "Original", priority: 3 }))
-			await server.commit(seedTx)
+			await server.transaction((seedTx) => {
+				seedTx.set("todos", todo("shared", { text: "Original", priority: 3 }))
+			})
 			await (
 				await client1.pullFromRemote()
 			).result
@@ -304,9 +304,9 @@ describe("TandemClient sync conflicts", () => {
 			const gatekeeper = await makeTodoGatekeeper({ remote })
 			const { client1 } = gatekeeper
 			client1.subscribe({ collection: "todos" })
-			const seedTx = server.transact()
-			seedTx.set("todos", todo("shared", { text: "Original" }))
-			await server.commit(seedTx)
+			await server.transaction((seedTx) => {
+				seedTx.set("todos", todo("shared", { text: "Original" }))
+			})
 			await (
 				await client1.pullFromRemote()
 			).result
@@ -323,12 +323,12 @@ describe("TandemClient sync conflicts", () => {
 			const draftTx = client1.transact()
 			draftTx.update("todos", "shared", { priority: 9 })
 			draftTx.set("todos", todo("ghost", { text: "Rejected draft" }))
-			const remoteTx = server.transact()
-			remoteTx.set(
-				"todos",
-				todo("shared", { text: "New remote base", priority: 3 }),
-			)
-			await server.commit(remoteTx)
+			await server.transaction((remoteTx) => {
+				remoteTx.set(
+					"todos",
+					todo("shared", { text: "New remote base", priority: 3 }),
+				)
+			})
 			await (
 				await client1.pullFromRemote()
 			).result
@@ -368,9 +368,9 @@ describe("TandemClient sync conflicts", () => {
 			const gatekeeper = await makeTodoGatekeeper({ remote })
 			const { client1 } = gatekeeper
 			client1.subscribe({ collection: "todos" })
-			const seedTx = server.transact()
-			seedTx.set("todos", todo("shared"))
-			await server.commit(seedTx)
+			await server.transaction((seedTx) => {
+				seedTx.set("todos", todo("shared"))
+			})
 			await (
 				await client1.pullFromRemote()
 			).result
@@ -427,10 +427,10 @@ describe("TandemClient sync conflicts", () => {
 			const gatekeeper = await makeTodoGatekeeper({ remote })
 			const { client1 } = gatekeeper
 			const subscription = client1.subscribe({ collection: "todos" })
-			const seedTx = server.transact()
-			seedTx.set("todos", todo("ghost"))
-			seedTx.set("todos", todo("edited"))
-			await server.commit(seedTx)
+			await server.transaction((seedTx) => {
+				seedTx.set("todos", todo("ghost"))
+				seedTx.set("todos", todo("edited"))
+			})
 			await (
 				await client1.pullFromRemote()
 			).result
@@ -444,10 +444,10 @@ describe("TandemClient sync conflicts", () => {
 			await edit.fail(new Error("Lost request"))
 			await expect(edit.result).rejects.toThrow("Lost request")
 			await gatekeeper.deactivateGatesAndSettle()
-			const deleteTx = server.transact()
-			deleteTx.remove("todos", "ghost")
-			deleteTx.remove("todos", "edited")
-			await server.commit(deleteTx)
+			await server.transaction((deleteTx) => {
+				deleteTx.remove("todos", "ghost")
+				deleteTx.remove("todos", "edited")
+			})
 			loseResponse = true
 			await expect((await client1.pullFromRemote()).result).rejects.toThrow()
 

@@ -43,64 +43,64 @@ test("compound IDs remain queryable across durable server restarts", async ({
 	filePath,
 }) => {
 	const firstServer = createServer(filePath)
-	const createTx = firstServer.transact()
-	createTx.set("entries", {
-		id: ["session-2", "messages", 1],
-		body: "Other session",
+	await firstServer.transaction((createTx) => {
+		createTx.set("entries", {
+			id: ["session-2", "messages", 1],
+			body: "Other session",
+		})
+		createTx.set("entries", {
+			id: ["session-1", "messages", 2],
+			body: "Second",
+		})
+		createTx.set("entries", {
+			id: ["session-1", "messages", 1],
+			body: "First",
+		})
+		createTx.set("entries", {
+			id: ["session-1", "metadata", 1],
+			body: "Metadata",
+		})
 	})
-	createTx.set("entries", {
-		id: ["session-1", "messages", 2],
-		body: "Second",
-	})
-	createTx.set("entries", {
-		id: ["session-1", "messages", 1],
-		body: "First",
-	})
-	createTx.set("entries", {
-		id: ["session-1", "metadata", 1],
-		body: "Metadata",
-	})
-	await firstServer.commit(createTx)
 	await firstServer.close()
 
 	const secondServer = createServer(filePath)
-	const readTx = secondServer.transact()
-	expect(
-		await readTx.scan("entries", {
-			prefix: ["session-1", "messages"],
-		}),
-	).toEqual([
-		{ id: ["session-1", "messages", 1], body: "First" },
-		{ id: ["session-1", "messages", 2], body: "Second" },
-	])
-	expect(
-		await readTx.scan("entries", {
-			prefix: ["session-1", "messages"],
-			reverse: true,
-			limit: 1,
-		}),
-	).toEqual([{ id: ["session-1", "messages", 2], body: "Second" }])
-	expect(await readTx.get("entries", ["session-1", "metadata", 1])).toEqual({
-		id: ["session-1", "metadata", 1],
-		body: "Metadata",
+	await secondServer.transaction(async (readTx) => {
+		expect(
+			await readTx.scan("entries", {
+				prefix: ["session-1", "messages"],
+			}),
+		).toEqual([
+			{ id: ["session-1", "messages", 1], body: "First" },
+			{ id: ["session-1", "messages", 2], body: "Second" },
+		])
+		expect(
+			await readTx.scan("entries", {
+				prefix: ["session-1", "messages"],
+				reverse: true,
+				limit: 1,
+			}),
+		).toEqual([{ id: ["session-1", "messages", 2], body: "Second" }])
+		expect(await readTx.get("entries", ["session-1", "metadata", 1])).toEqual({
+			id: ["session-1", "metadata", 1],
+			body: "Metadata",
+		})
 	})
-	await readTx.cancel()
 
-	const updateTx = secondServer.transact()
-	await updateTx.update("entries", ["session-1", "messages", 1], {
-		body: "Updated",
+	await secondServer.transaction(async (updateTx) => {
+		await updateTx.update("entries", ["session-1", "messages", 1], {
+			body: "Updated",
+		})
+		updateTx.remove("entries", ["session-1", "messages", 2])
 	})
-	updateTx.remove("entries", ["session-1", "messages", 2])
-	await secondServer.commit(updateTx)
 	await secondServer.close()
 
 	const thirdServer = createServer(filePath)
-	const verifyTx = thirdServer.transact()
-	expect(
-		await verifyTx.scan("entries", {
-			prefix: ["session-1", "messages"],
-		}),
-	).toEqual([{ id: ["session-1", "messages", 1], body: "Updated" }])
-	await verifyTx.cancel()
+	await thirdServer.transaction(async (verifyTx) => {
+		expect(
+			await verifyTx.scan("entries", {
+				prefix: ["session-1", "messages"],
+			}),
+		).toEqual([{ id: ["session-1", "messages", 1], body: "Updated" }])
+	})
 	await thirdServer.close()
 })

@@ -57,22 +57,22 @@ const test = baseTest.extend<{
 	server: async ({ storage }, use) => {
 		const server = new TandemServer({ schema, relations, storage })
 		// 50 authors with 10 posts each, and 2,000 comments.
-		const tx = server.transact()
-		for (let author = 0; author < 50; author++)
-			tx.set("authors", { id: `a${author}`, name: `Author ${author}` })
-		for (let post = 0; post < 500; post++)
-			tx.set("posts", {
-				id: `p${post}`,
-				authorId: `a${post % 50}`,
-				title: `Post ${post}`,
-			})
-		for (let comment = 0; comment < 2000; comment++)
-			tx.set("comments", {
-				id: `c${comment}`,
-				postId: `p${comment % 500}`,
-				body: `Comment ${comment}`,
-			})
-		await server.commit(tx)
+		await server.transaction((tx) => {
+			for (let author = 0; author < 50; author++)
+				tx.set("authors", { id: `a${author}`, name: `Author ${author}` })
+			for (let post = 0; post < 500; post++)
+				tx.set("posts", {
+					id: `p${post}`,
+					authorId: `a${post % 50}`,
+					title: `Post ${post}`,
+				})
+			for (let comment = 0; comment < 2000; comment++)
+				tx.set("comments", {
+					id: `c${comment}`,
+					postId: `p${comment % 500}`,
+					body: `Comment ${comment}`,
+				})
+		})
 		storage.reset()
 		await use(server)
 		await server.close()

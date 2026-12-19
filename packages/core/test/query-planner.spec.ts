@@ -366,14 +366,14 @@ describe("query planner", () => {
 				schema,
 				relations,
 			})
-			const serverTx = server.transact()
 			const clientTx = client.transact()
-			for (const [collection, list] of Object.entries(records))
-				for (const record of list) {
-					serverTx.set(collection as keyof PlannerSchema, record as never)
-					clientTx.set(collection as keyof PlannerSchema, record as never)
-				}
-			await server.commit(serverTx)
+			await server.transaction((serverTx) => {
+				for (const [collection, list] of Object.entries(records))
+					for (const record of list) {
+						serverTx.set(collection as keyof PlannerSchema, record as never)
+						clientTx.set(collection as keyof PlannerSchema, record as never)
+					}
+			})
 			await client.commit(clientTx)
 
 			for (let index = 0; index < 150; index++) {
@@ -397,11 +397,11 @@ describe("query planner", () => {
 		makeRemote,
 	}) => {
 		const server = makeRemote({ schema, relations })
-		const tx = server.transact()
-		tx.set("posts", { id: "p1", score: 1, tag: "" })
-		tx.set("posts", { id: "p2", score: "1", tag: 0 })
-		tx.set("posts", { id: "p3", tag: null })
-		await server.commit(tx)
+		await server.transaction((tx) => {
+			tx.set("posts", { id: "p1", score: 1, tag: "" })
+			tx.set("posts", { id: "p2", score: "1", tag: 0 })
+			tx.set("posts", { id: "p3", tag: null })
+		})
 
 		// Before, `0 == ""`, `1 == "1"`, and `null == undefined` matched.
 		expect(

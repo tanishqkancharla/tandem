@@ -119,30 +119,30 @@ const todos = await server.query({
 
 The server has no `subscribe`: a subscription in one process would miss commits made through others. Server code that reacts to changes runs a headless `TandemClient`, as in the [agent chat guide](agent-chat.md).
 
-Server transactions have async reads. `set` and `remove` are sync; `update` is async because it reads the current record. Commit them through the server so connected clients get poked. `server.commit` rejects if another commit changed a record the transaction read; start a new transaction to retry.
+Server transactions run inside a callback passed to `server.transaction(fn)` and commit their staged writes when the callback resolves. Reads are async; `set` and `remove` are sync; `update` is async because it reads the current record. On storage that isolates concurrent writers (such as PostgreSQL or MySQL), a conflicting write rolls back and reruns the callback on fresh data, so keep external side effects outside the callback. Throwing rolls back staged writes and rethrows the error.
 
 ```ts
-const tx = server.transact()
-const existing = await tx.get("todos", "welcome")
-if (!existing) {
-	tx.set("todos", {
-		id: "welcome",
-		text: "Build something",
-		complete: false,
-		createdAt: Date.now(),
-	})
-}
-await server.commit(tx)
+await server.transaction(async (tx) => {
+	const existing = await tx.get("todos", "welcome")
+	if (!existing) {
+		tx.set("todos", {
+			id: "welcome",
+			text: "Build something",
+			complete: false,
+			createdAt: Date.now(),
+		})
+	}
+})
 ```
 
-A transaction also has `list`, `scan`, `update`, `remove`, `query`, and `cancel`, which returns a promise.
+A transaction also has `list`, `scan`, `update`, `remove`, and `query`.
 
 `update` accepts partial assignments and awaits the current record. Reads in the same transaction see those assignments; missing records and empty payloads are no-ops. Supplied nested objects and arrays replace their entire field. Use `set` for complete replacements; updates cannot change identity or delete fields.
 
 ```ts
-const tx = server.transact()
-await tx.update("todos", "welcome", { complete: true })
-await server.commit(tx)
+await server.transaction((tx) =>
+	tx.update("todos", "welcome", { complete: true }),
+)
 ```
 
 ### Append text
@@ -159,7 +159,7 @@ const appendReply = defineMutator(schema, {
 })
 ```
 
-A missing record stays missing. A nullable string field can use `(message.note ?? "") + text`. The app's argument schema should reject malformed text. Concurrent named calls each read the latest committed value: the server queue runs them in order, and SQL storage reruns a call whose transaction conflicted. A raw transaction whose read went stale fails to commit instead, and you must retry it; across servers sharing a database it is not checked at all.
+A missing record stays missing. A nullable string field can use `(message.note ?? "") + text`. The app's argument schema should reject malformed text. Concurrent named calls and `server.transaction(fn)` callbacks each read the latest committed value: the server queue runs them in order, and SQL storage reruns a call whose transaction conflicted.
 
 Each commit pokes the record's viewers, and their pulls fetch the extended record. Pending client mutations replay their recorded set operations during rebase, so an optimistic append may briefly cover newer server text until its confirming pull. The server's named mutation result is authoritative.
 
@@ -179,8 +179,9 @@ const schema = defineSchema({
 	entries: collection<Entry>({ fields: ["id", "body"] }),
 })
 
-const tx = server.transact()
-const sessionEntries = await tx.scan("entries", { prefix: ["session-1"] })
+const sessionEntries = await server.transaction((tx) =>
+	tx.scan("entries", { prefix: ["session-1"] }),
+)
 ```
 
 Client transactions support the same `scan` call.
