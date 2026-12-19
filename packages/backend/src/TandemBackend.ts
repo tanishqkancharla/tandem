@@ -488,13 +488,21 @@ export class TandemBackend<
 	 * instance's queue. An error work returns rolls the attempt back and is
 	 * returned as is; other failures return as a TandemBackendError.
 	 */
-	private async atomically<Result>(
+	private async atomically<Result, BeforeError extends Error = never>(
 		work: (db: TupleClient<Schema>) => Promise<Result>,
 		operation: "push" | "pull" | "commit" | "query",
-	): Promise<Result | TandemBackendError> {
+		beforeSnapshot?: () => Promise<BeforeError | undefined>,
+	): Promise<Result | TandemBackendError | BeforeError> {
 		const run = (storage: TandemStorageReadWrite<TandemStorageTuple<Schema>>) =>
 			work(new AsyncTupleDatabaseClient(tandemStorageToTupleDatabase(storage)))
-		if (!this.storage.transaction) return this.queued(() => run(this.storage))
+		if (!this.storage.transaction)
+			return this.queued(async () => {
+				const prepared = await beforeSnapshot?.()
+				if (prepared instanceof Error) return prepared
+				return run(this.storage)
+			})
+		const prepared = await beforeSnapshot?.()
+		if (prepared instanceof Error) return prepared
 		for (let attempt = 1; ; attempt++) {
 			let failed: Result | undefined
 			const result = await this.storage
@@ -826,24 +834,36 @@ export class TandemBackend<
 			}
 		// The acknowledgement and records come from one snapshot, so a pull
 		// never sees a mutation's acknowledgement without its writes.
-		const read = await this.atomically(async (db) => {
-			// Before the first read, which takes the snapshot, so a commit the
-			// snapshot misses still pokes the client for its new window.
-			const told = await this.engine
-				?.setWindow(clientId, scanWindow)
-				.catch((cause) => new TandemBackendError({ operation: "pull", cause }))
-			if (told instanceof Error) return told
-			const lastMutationId = await this.readLastMutationId(db, clientId, "pull")
-			if (lastMutationId instanceof Error) return lastMutationId
-			const records = await executeScanWindowAsync<Schema, Relations>(
-				db as unknown as AsyncTupleDatabaseClient<SchemaToTupleSchema<Schema>>,
-				this.relations,
-				scanWindow,
-			).catch((cause) => new TandemBackendError({ operation: "pull", cause }))
-			if (records instanceof InvalidScanWindowError) return records
-			if (records instanceof Error) return records
-			return { lastMutationId, records }
-		}, "pull")
+		const read = await this.atomically(
+			async (db) => {
+				const lastMutationId = await this.readLastMutationId(
+					db,
+					clientId,
+					"pull",
+				)
+				if (lastMutationId instanceof Error) return lastMutationId
+				const records = await executeScanWindowAsync<Schema, Relations>(
+					db as unknown as AsyncTupleDatabaseClient<
+						SchemaToTupleSchema<Schema>
+					>,
+					this.relations,
+					scanWindow,
+				).catch((cause) => new TandemBackendError({ operation: "pull", cause }))
+				if (records instanceof InvalidScanWindowError) return records
+				if (records instanceof Error) return records
+				return { lastMutationId, records }
+			},
+			"pull",
+			() =>
+				// Register before opening the storage transaction so adapters that
+				// take their snapshot on begin still poke for concurrent commits.
+				this.engine
+					?.setWindow(clientId, scanWindow)
+					.then(() => undefined)
+					.catch(
+						(cause) => new TandemBackendError({ operation: "pull", cause }),
+					) ?? Promise.resolve(undefined),
+		)
 		if (read instanceof InvalidScanWindowError)
 			return { error: "invalid-request", message: read.message }
 		if (read instanceof Error) return read
