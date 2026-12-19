@@ -34,7 +34,7 @@ const engine = new TandemSyncEngine({
 	onDisconnect: (clientId) => backend.forget(clientId),
 })
 const backend = new TandemBackend({ schema, relations, storage, engine })
-// The backend calls engine.setWindow(clientId, window) after each pull, and
+// The backend calls engine.setWindow(clientId, window) before each pull's read, and
 // engine.commit(collections, pusher) after each commit, with pusher undefined for server code.
 ```
 

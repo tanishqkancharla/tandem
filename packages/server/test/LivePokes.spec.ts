@@ -1,3 +1,4 @@
+import { Gatekeeper } from "@tanishqkancharla/gatekeeper"
 import {
 	collection,
 	defineRelations,
@@ -290,4 +291,71 @@ test("a client's pull after its last connection closed sends every record again"
 		reset: true,
 		set: [{ value: message("m1") }],
 	})
+})
+
+test("a commit right after a pull opens a snapshot still pokes a client switching windows", async () => {
+	const base = new TestTandemStorage<ChatSchema>()
+	await using harness = new Gatekeeper()
+		.add("snapshot", () => ({
+			freeze: async () => {
+				const frozen = new TestTandemStorage<ChatSchema>()
+				await frozen.commit({ set: await base.scan() })
+				return frozen
+			},
+		}))
+		.add("server", ({ snapshot }) => {
+			const storage = {
+				scan: base.scan.bind(base),
+				commit: base.commit.bind(base),
+				close: base.close.bind(base),
+				transaction: async <T>(
+					fn: (tx: Pick<typeof base, "scan" | "commit">) => Promise<T>,
+					options: { readOnly: boolean },
+				) => {
+					const txStorage = options.readOnly ? await snapshot.freeze() : base
+					return fn(txStorage)
+				},
+			}
+			return new TandemServer({ schema, relations, storage })
+		})
+		.build()
+	const clientId = tag<ClientId>("alice")
+	const pokes: number[] = []
+	await (
+		await harness.server.connect({
+			clientId,
+			poke: () => {
+				pokes.push(pokes.length + 1)
+				return Promise.resolve()
+			},
+		})
+	).result
+	await (
+		await harness.server.pull({
+			clientId,
+			scanWindow: [{ collection: "threads" }],
+		})
+	).result
+
+	// Alice switches to messages; pause right after her snapshot freezes, then Bob commits.
+	await harness.activateGates()
+	const pulling = await harness.server.pull({
+		clientId,
+		scanWindow: [{ collection: "messages" }],
+	})
+	await pulling.continueTo("snapshot")
+	const writing = await harness.server.transaction((tx) => {
+		tx.set("messages", message("m1"))
+	})
+	await writing.continueToCompletion()
+	await pulling.continueToCompletion()
+	const pulled = await pulling.result
+
+	// Alice's frozen snapshot missed m1, so she must have been poked to pull again.
+	assert(!("error" in pulled))
+	expect(pulled.patch.set).toEqual([])
+	expect(pokes).toEqual([1])
+	await (
+		await harness.server.close()
+	).result
 })
