@@ -3,6 +3,7 @@ packages:
   - "dst"
   - "docs"
   - "website"
+  - "e2e"
   - "tools/*"
   - "examples/*/apps/*"
   - "examples/*/packages/*"
